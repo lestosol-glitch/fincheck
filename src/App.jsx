@@ -288,19 +288,84 @@ function Dashboard({ data, T, updateData }) {
   const totalOutGeral = data.transactions.filter(t => t.type === "expense").reduce((s,t) => s + t.value, 0);
   const saldoGeral    = totalInGeral - totalOutGeral;
 
-  // Compromissos — mês atual (apenas para o card Pendentes, não afeta saldo)
+  // Compromissos + Planejados do mês — para o card Pendentes
   const compromissos  = data.compromissos || [];
-  const pendentes     = compromissos.filter(c => !(c.pago && c.pago[mk]));
+  const planejadosMes = (data.planejados || []).filter(p => p.mes === mk);
+
+  // Lista unificada para o modal (fixas + planejados do mês)
+  // Ordenar: não pagos primeiro, pagos no final; dentro de cada grupo: alfabético
+  const todasPendencias = [
+    ...compromissos.map(c => ({ ...c, _tipo: "fixa" })),
+    ...planejadosMes.map(p => ({ ...p, nome: p.nome, valor: p.valor, _tipo: "planejado",
+      pago: { [mk]: !!p.pago } })),
+  ].sort((a, b) => {
+    const pagoA = !!(a.pago && a.pago[mk]);
+    const pagoB = !!(b.pago && b.pago[mk]);
+    if (pagoA !== pagoB) return pagoA ? 1 : -1; // não pagos primeiro
+    return a.nome.localeCompare(b.nome, "pt");
+  });
+
+  const pendentes     = todasPendencias.filter(c => !(c.pago && c.pago[mk]));
   const totalPendente = pendentes.reduce((s,c) => s + c.valor, 0);
+
+  // Quantos itens no total (para mostrar no card mesmo sem pendentes)
+  const totalItens = todasPendencias.length;
 
   const overLimit = data.limit && expense > data.limit;
 
-  function togglePago(c) {
-    const pago = c.pago && c.pago[mk];
+  function togglePago(item) {
+    const pagoAtual = !!(item.pago && item.pago[mk]);
+    const itemIdStr = String(item.id);
+
     updateData(d => {
-      d.compromissos = (d.compromissos||[]).map(x =>
-        x.id === c.id ? { ...x, pago: { ...(x.pago||{}), [mk]: !pago } } : x
-      );
+      if (item._tipo === "fixa") {
+        // 1. Atualiza o flag pago da fixa
+        d.compromissos = (d.compromissos||[]).map(x =>
+          String(x.id) === itemIdStr
+            ? { ...x, pago: { ...(x.pago||{}), [mk]: !pagoAtual } }
+            : x
+        );
+        // 2. Cria ou remove a transação correspondente
+        if (!pagoAtual) {
+          // marcando como pago → cria transação de saída no histórico
+          d.transactions = [...(d.transactions||[]), {
+            id: Date.now() + Math.floor(Math.random()*9999),
+            type: "expense",
+            value: item.valor,
+            category: item.category || "Fixas",
+            description: item.nome,
+            date: todayStr(),
+            _fromFixa: itemIdStr,
+            _mesPago: mk,
+          }];
+        } else {
+          // desmarcando → remove a transação criada para esta fixa neste mês
+          d.transactions = (d.transactions||[]).filter(t =>
+            !(String(t._fromFixa) === itemIdStr && t._mesPago === mk)
+          );
+        }
+      } else {
+        // planejado
+        d.planejados = (d.planejados||[]).map(x =>
+          String(x.id) === itemIdStr ? { ...x, pago: !pagoAtual } : x
+        );
+        if (!pagoAtual) {
+          d.transactions = [...(d.transactions||[]), {
+            id: Date.now() + Math.floor(Math.random()*9999),
+            type: "expense",
+            value: item.valor,
+            category: "Planejados",
+            description: item.nome,
+            date: todayStr(),
+            _fromPlanejado: itemIdStr,
+            _mesPago: mk,
+          }];
+        } else {
+          d.transactions = (d.transactions||[]).filter(t =>
+            !(String(t._fromPlanejado) === itemIdStr && t._mesPago === mk)
+          );
+        }
+      }
       return d;
     });
   }
@@ -336,13 +401,13 @@ function Dashboard({ data, T, updateData }) {
       <ST T={T}>Movimentações — {monthLabel(mk)}</ST>
       <div style={g3}>
         <MC label="Total entradas" value={fmt(totalInMes)} color="#1D9E75" T={T}/>
-        <div onClick={()=>compromissos.length>0&&setShowPendentes(true)}
+        <div onClick={()=>totalItens>0&&setShowPendentes(true)}
           style={{ background:T.metric, borderRadius:10, padding:"10px 8px", textAlign:"center", minWidth:0,
-            cursor:compromissos.length>0?"pointer":"default",
-            border:compromissos.length>0?`1.5px solid #F59E0B`:`0.5px solid ${T.border}`,
+            cursor:totalItens>0?"pointer":"default",
+            border:totalItens>0?`1.5px solid #F59E0B`:`0.5px solid ${T.border}`,
             transition:"opacity .15s" }}>
           <div style={{ fontSize:10, color:T.textMuted, marginBottom:4, whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>
-            Pendentes{compromissos.length>0?" 👆":""}
+            Pendentes{totalItens>0?" 👆":""}
           </div>
           <div style={{ fontSize:15, fontWeight:700, color: totalPendente>0?"#F59E0B":"#1D9E75", wordBreak:"break-all" }}>
             {fmt(totalPendente)}
@@ -365,18 +430,21 @@ function Dashboard({ data, T, updateData }) {
               <div style={{ fontSize:15,fontWeight:700,color:T.text }}>📌 Pendentes — {monthLabel(mk)}</div>
               <button onClick={()=>setShowPendentes(false)} style={{ background:"none",border:"none",fontSize:20,cursor:"pointer",color:T.textMuted }}>✕</button>
             </div>
-            {compromissos.length===0 ? (
-              <div style={{ textAlign:"center",color:T.textMuted,padding:20 }}>Nenhuma despesa fixa cadastrada.</div>
-            ) : compromissos.map(c => {
+            {todasPendencias.length===0 ? (
+              <div style={{ textAlign:"center",color:T.textMuted,padding:20 }}>Nenhuma despesa fixa ou planejamento cadastrado.</div>
+            ) : todasPendencias.map(c => {
               const pago = c.pago && c.pago[mk];
               return (
-                <div key={c.id} style={{ display:"flex",alignItems:"center",justifyContent:"space-between",padding:"10px 0",borderBottom:`0.5px solid ${T.border}` }}>
+                <div key={c._tipo+c.id} style={{ display:"flex",alignItems:"center",justifyContent:"space-between",padding:"10px 0",borderBottom:`0.5px solid ${T.border}` }}>
                   <div style={{ display:"flex",alignItems:"center",gap:10 }}>
                     <div onClick={()=>togglePago(c)}
                       style={{ width:22,height:22,borderRadius:5,border:`2px solid ${pago?"#1D9E75":"#F59E0B"}`,background:pago?"#1D9E75":"transparent",display:"flex",alignItems:"center",justifyContent:"center",cursor:"pointer",flexShrink:0 }}>
                       {pago&&<span style={{ color:"#fff",fontSize:13,lineHeight:1 }}>✓</span>}
                     </div>
-                    <div style={{ fontSize:14,color:pago?T.textMuted:T.text,textDecoration:pago?"line-through":"none",fontWeight:500 }}>{c.nome}</div>
+                    <div>
+                      <div style={{ fontSize:14,color:pago?T.textMuted:T.text,textDecoration:pago?"line-through":"none",fontWeight:500 }}>{c.nome}</div>
+                      <div style={{ fontSize:10,color:T.textMuted }}>{c._tipo==="planejado"?"🗓 Planejado":"📌 Fixa"}</div>
+                    </div>
                   </div>
                   <div style={{ fontSize:14,fontWeight:700,color:pago?"#1D9E75":"#E24B4A" }}>{pago?"✓ Pago":`− ${fmt(c.valor)}`}</div>
                 </div>
@@ -1214,7 +1282,7 @@ function Compromissos({ data, updateData, T }) {
       if (editId) {
         d.compromissos = lista.map(c => c.id === editId ? { ...c, nome: nome.trim(), valor: v } : c);
       } else {
-        d.compromissos = [...lista, { id: Date.now(), nome: nome.trim(), valor: v, pago: {} }];
+        d.compromissos = [...lista, { id: Date.now(), nome: nome.trim(), valor: v, pago: {} }].sort((a,b)=>a.nome.localeCompare(b.nome,"pt"));
       }
       return d;
     });
@@ -1226,11 +1294,28 @@ function Compromissos({ data, updateData, T }) {
     updateData(d => { d.compromissos = (d.compromissos||[]).filter(c => c.id !== id); return d; });
   }
   function togglePago(c) {
-    const pago = c.pago && c.pago[mk];
+    const pagoAtual = !!(c.pago && c.pago[mk]);
+    const idStr = String(c.id);
     updateData(d => {
       d.compromissos = (d.compromissos||[]).map(x =>
-        x.id === c.id ? { ...x, pago: { ...(x.pago||{}), [mk]: !pago } } : x
+        String(x.id) === idStr ? { ...x, pago: { ...(x.pago||{}), [mk]: !pagoAtual } } : x
       );
+      if (!pagoAtual) {
+        d.transactions = [...(d.transactions||[]), {
+          id: Date.now() + Math.floor(Math.random()*9999),
+          type: "expense",
+          value: c.valor,
+          category: c.category || "Fixas",
+          description: c.nome,
+          date: todayStr(),
+          _fromFixa: idStr,
+          _mesPago: mk,
+        }];
+      } else {
+        d.transactions = (d.transactions||[]).filter(t =>
+          !(String(t._fromFixa) === idStr && t._mesPago === mk)
+        );
+      }
       return d;
     });
   }
@@ -1315,7 +1400,7 @@ function Compromissos({ data, updateData, T }) {
         ) : (
           <Card T={T}>
             <ST T={T}>Lista</ST>
-            {compromissos.map(c => {
+            {[...compromissos].sort((a,b) => a.nome.localeCompare(b.nome,"pt")).map(c => {
               const pago = c.pago && c.pago[mk];
               return (
                 <div key={c.id} style={{ display:"flex", alignItems:"center", gap:10, padding:"10px 0", borderBottom:`0.5px solid ${T.border}` }}>
