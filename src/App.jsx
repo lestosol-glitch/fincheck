@@ -1,16 +1,28 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
+import { initializeApp } from "firebase/app";
+import { getFirestore, doc, getDoc, setDoc, onSnapshot } from "firebase/firestore";
+
+// ============================================================
+// FIREBASE CONFIG
+// ============================================================
+const firebaseConfig = {
+  apiKey: "AIzaSyCQPhkg_xngYwKrehs_GacUaAk37qNrvEo",
+  authDomain: "fincheck-3d69c.firebaseapp.com",
+  projectId: "fincheck-3d69c",
+  storageBucket: "fincheck-3d69c.firebasestorage.app",
+  messagingSenderId: "976148078074",
+  appId: "1:976148078074:web:3600c8d4f121dd20f11843",
+};
+const fbApp = initializeApp(firebaseConfig);
+const db    = getFirestore(fbApp);
+const DATA_DOC = doc(db, "fincheck", "shared");
 
 // ============================================================
 // UTILITÁRIOS
 // ============================================================
-const STORAGE_KEY = "fincheck_data";
-const AUTH_KEY    = "fincheck_auth";
+const AUTH_KEY = "fincheck_auth";
 const COLORS = ["#1D9E75","#E24B4A","#185FA5","#BA7517","#534AB7","#D85A30","#D4537E","#639922","#888780","#0F6E56","#993C1D","#3C3489"];
 
-function loadData() {
-  try { return JSON.parse(localStorage.getItem(STORAGE_KEY)) || defaultData(); }
-  catch { return defaultData(); }
-}
 function defaultData() {
   return {
     transactions: [],
@@ -20,10 +32,23 @@ function defaultData() {
     fiis: [],
     compromissos: [], // { id, nome, valor, pago: { "2026-08": true, ... } }
     planejados: [],   // { id, nome, valor, mes: "2026-11", pago: false }
+    wise: { transactions: [] },
+    desafio52: { semanas: {} },
     darkMode: false,
   };
 }
-function saveData(d) { localStorage.setItem(STORAGE_KEY, JSON.stringify(d)); }
+
+async function loadDataFromFirestore() {
+  try {
+    const snap = await getDoc(DATA_DOC);
+    if (snap.exists()) return { ...defaultData(), ...snap.data() };
+    return defaultData();
+  } catch { return defaultData(); }
+}
+
+async function saveDataToFirestore(d) {
+  try { await setDoc(DATA_DOC, d); } catch (e) { console.error("Firestore save error:", e); }
+}
 
 function hashPin(pin) {
   let h = 0;
@@ -36,6 +61,8 @@ function loadAuth() {
 }
 function saveAuth(hash) { localStorage.setItem(AUTH_KEY, JSON.stringify({ hash })); }
 function clearAuth()    { localStorage.removeItem(AUTH_KEY); }
+
+// PIN é local (cada um tem o seu); dados financeiros são no Firestore (compartilhados)
 
 function fmt(n)    { return "€ "  + Number(n).toLocaleString("pt-PT", { minimumFractionDigits:2, maximumFractionDigits:2 }); }
 function fmtBRL(n) { return "R$ " + Number(n).toLocaleString("pt-BR", { minimumFractionDigits:2, maximumFractionDigits:2 }); }
@@ -117,7 +144,7 @@ function AuthScreen({ onLogin, dark }) {
 
   function handleReset() {
     if (!window.confirm("Isso apaga TODOS os dados e remove o PIN. Tem certeza?")) return;
-    localStorage.removeItem(STORAGE_KEY); clearAuth(); window.location.reload();
+    saveDataToFirestore(defaultData()).then(() => { clearAuth(); window.location.reload(); });
   }
 
   return (
@@ -172,14 +199,52 @@ function AuthScreen({ onLogin, dark }) {
 // ============================================================
 export default function App() {
   const [page, setPage]           = useState("dashboard");
-  const [data, setData]           = useState(loadData);
+  const [data, setData]           = useState(defaultData);
+  const [loading, setLoading]     = useState(true);
   const [quickOpen, setQuickOpen] = useState(false);
   const [loggedIn, setLoggedIn]   = useState(false);
+  const isSyncing = useRef(false);
 
   const dark = data.darkMode || false;
   const T    = getTheme(dark);
 
-  useEffect(() => { saveData(data); }, [data]);
+  // Carrega dados do Firestore na montagem e escuta mudanças em tempo real
+  useEffect(() => {
+    const unsub = onSnapshot(DATA_DOC, (snap) => {
+      const remote = snap.exists() ? snap.data() : null;
+      const remoteTemDados = !!remote && (remote.transactions || []).length > 0;
+
+      // Migração única: se a nuvem está vazia e este navegador ainda tem os dados
+      // antigos (localStorage "fincheck_data"), sobe esses dados para o Firestore.
+      // Nunca sobrescreve uma nuvem que já tem lançamentos.
+      if (!remoteTemDados) {
+        try {
+          if (!localStorage.getItem("fincheck_migrado")) {
+            const local = JSON.parse(localStorage.getItem("fincheck_data"));
+            if (local && (local.transactions || []).length > 0) {
+              setData({ ...defaultData(), ...local });
+              setLoading(false);
+              return;
+            }
+          }
+        } catch {}
+      }
+
+      if (remoteTemDados) {
+        try { localStorage.setItem("fincheck_migrado", "1"); } catch {}
+      }
+      if (remote) setData({ ...defaultData(), ...remote });
+      setLoading(false);
+    }, () => { setLoading(false); });
+    return () => unsub();
+  }, []);
+
+  // Salva no Firestore sempre que data muda (exceto durante sincronização)
+  useEffect(() => {
+    if (loading) return;
+    const timer = setTimeout(() => { saveDataToFirestore(data); }, 500);
+    return () => clearTimeout(timer);
+  }, [data, loading]);
 
   function updateData(fn) {
     setData(prev => fn({
@@ -190,7 +255,19 @@ export default function App() {
       fiis:         [...(prev.fiis||[])],
       compromissos: [...(prev.compromissos||[])],
       planejados:   [...(prev.planejados||[])],
+      wise:         { ...(prev.wise||{}), transactions: [...((prev.wise||{}).transactions||[])] },
     }));
+  }
+
+  if (loading) {
+    const T2 = getTheme(false);
+    return (
+      <div style={{ minHeight:"100vh", display:"flex", alignItems:"center", justifyContent:"center", background:T2.bg, flexDirection:"column", gap:14 }}>
+        <div style={{ fontSize:36 }}>💰</div>
+        <div style={{ fontSize:18, fontWeight:600, color:T2.text }}>FinCheck</div>
+        <div style={{ fontSize:13, color:T2.textMuted }}>Carregando dados…</div>
+      </div>
+    );
   }
 
   function toggleDark() { updateData(d => { d.darkMode = !d.darkMode; return d; }); }
@@ -198,9 +275,9 @@ export default function App() {
   // Mostra tela de bloqueio se não autenticado
   if (!loggedIn) return <AuthScreen onLogin={() => setLoggedIn(true)} dark={dark} />;
 
-  const pages  = ["dashboard","add","history","compromissos","fiis","caixinhas","categories","settings"];
-  const icons  = ["▦","＋","☰","📌","🏢","🐷","◈","⚙"];
-  const labels = ["Início","Registrar","Histórico","Fixas","FIIs","Caixinhas","Categorias","Alertas"];
+  const pages  = ["dashboard","add","history","compromissos","investimentos","wise","categories","settings"];
+  const icons  = ["▦","＋","☰","📌","📈","💱","◈","⚙"];
+  const labels = ["Início","Registrar","Histórico","Fixas","Investimentos","Wise","Categorias","Alertas"];
 
   return (
     <div style={{ maxWidth:680, margin:"0 auto", padding:"16px 10px", fontFamily:"system-ui,sans-serif", fontSize:14, color:T.text, background:T.bg, minHeight:"100vh", overflowX:"hidden", boxSizing:"border-box", width:"100%" }}>
@@ -238,8 +315,8 @@ export default function App() {
       {page==="dashboard"  && <Dashboard  data={data} T={T} updateData={updateData} />}
       {page==="add"        && <AddTransaction data={data} updateData={updateData} T={T} />}
       {page==="history"    && <History    data={data} updateData={updateData} T={T} />}
-      {page==="caixinhas"  && <Caixinhas  data={data} updateData={updateData} T={T} />}
-      {page==="fiis"       && <FIIs       data={data} updateData={updateData} T={T} />}
+      {page==="investimentos" && <Investimentos data={data} updateData={updateData} T={T} />}
+      {page==="wise"       && <Wise       data={data} updateData={updateData} T={T} />}
       {page==="categories" && <Categories data={data} updateData={updateData} T={T} />}
       {page==="compromissos" && <Compromissos data={data} updateData={updateData} T={T} />}
       {page==="settings"   && <Settings   data={data} updateData={updateData} T={T} />}
@@ -1377,6 +1454,11 @@ function Compromissos({ data, updateData, T }) {
 
       {/* ══ ABA FIXAS ══ */}
       {aba === "fixas" && (<>
+        {!showForm && !editId && (
+          <button onClick={()=>setShowForm(true)} style={{ width:"100%", padding:10, background:"#1a1a1a", color:"#fff", border:"none", borderRadius:8, fontSize:14, fontWeight:500, cursor:"pointer", marginBottom:8 }}>
+            + Novo Lançamento
+          </button>
+        )}
         <Card T={T}>
           <ST T={T}>Compromissos fixos — {monthLabel(mk)}</ST>
           <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr 1fr", gap:6, marginBottom:10 }}>
@@ -1440,15 +1522,15 @@ function Compromissos({ data, updateData, T }) {
             </div>
           </div>
         )}
-        {!showForm && !editId && (
-          <button onClick={()=>setShowForm(true)} style={{ width:"100%", padding:10, background:"#1a1a1a", color:"#fff", border:"none", borderRadius:8, fontSize:14, fontWeight:500, cursor:"pointer", marginTop:4 }}>
-            + Nova despesa fixa
-          </button>
-        )}
       </>)}
 
       {/* ══ ABA PLANEJAMENTO ══ */}
       {aba === "planejados" && (<>
+        {!showPlanForm && !editPlanId && (
+          <button onClick={()=>setShowPlanForm(true)} style={{ width:"100%", padding:10, background:"#BA7517", color:"#fff", border:"none", borderRadius:8, fontSize:14, fontWeight:500, cursor:"pointer", marginBottom:8 }}>
+            + Novo Lançamento
+          </button>
+        )}
         <Card T={T}>
           <ST T={T}>Gastos planejados</ST>
           <div style={{ fontSize:12, color:T.textMuted, marginBottom:8 }}>
@@ -1508,12 +1590,281 @@ function Compromissos({ data, updateData, T }) {
             </div>
           </div>
         )}
-        {!showPlanForm && !editPlanId && (
-          <button onClick={()=>setShowPlanForm(true)} style={{ width:"100%", padding:10, background:"#BA7517", color:"#fff", border:"none", borderRadius:8, fontSize:14, fontWeight:500, cursor:"pointer", marginTop:4 }}>
-            + Planejar gasto futuro
-          </button>
-        )}
       </>)}
+    </div>
+  );
+}
+
+// ============================================================
+// INVESTIMENTOS (wrapper com sub-abas: FIIs e Caixinhas)
+// ============================================================
+function Investimentos({ data, updateData, T }) {
+  const [sub, setSub] = useState("fiis");
+  const tabStyle = (active) => ({
+    flex:1, padding:"8px 4px", border:"none", borderRadius:8, cursor:"pointer", fontSize:13, fontWeight:600,
+    background: active ? "#1a1a1a" : "transparent",
+    color: active ? "#fff" : T.textMuted,
+  });
+  return (
+    <div>
+      <div style={{ display:"flex", gap:4, background:T.bg2, borderRadius:10, padding:4, marginBottom:14, border:`0.5px solid ${T.border}` }}>
+        <button style={tabStyle(sub==="fiis")} onClick={()=>setSub("fiis")}>🏢 FIIs</button>
+        <button style={tabStyle(sub==="caixinhas")} onClick={()=>setSub("caixinhas")}>🐷 Caixinhas</button>
+        <button style={tabStyle(sub==="desafio")} onClick={()=>setSub("desafio")}>🎯 Desafio 52</button>
+      </div>
+      {sub==="fiis"      && <FIIs      data={data} updateData={updateData} T={T}/>}
+      {sub==="caixinhas" && <Caixinhas data={data} updateData={updateData} T={T}/>}
+      {sub==="desafio"   && <Desafio52 data={data} updateData={updateData} T={T}/>}
+    </div>
+  );
+}
+
+// ============================================================
+// WISE — controle simples de saldo
+// ============================================================
+function Wise({ data, updateData, T }) {
+  const wise = data.wise || { transactions: [] };
+  const txs  = wise.transactions || [];
+
+  const [showForm, setShowForm] = useState(false);
+  const [tipo, setTipo]         = useState("expense");
+  const [valor, setValor]       = useState("");
+  const [desc, setDesc]         = useState("");
+  const [data_, setData_]       = useState(todayStr());
+
+  const saldo    = txs.reduce((s,t) => t.tipo==="income" ? s+t.valor : s-t.valor, 0);
+  const entradas = txs.filter(t=>t.tipo==="income").reduce((s,t)=>s+t.valor,0);
+  const saidas   = txs.filter(t=>t.tipo==="expense").reduce((s,t)=>s+t.valor,0);
+
+  function handleSave() {
+    const v = parseFloat(valor);
+    if (!v || v<=0) { alert("Informe um valor válido."); return; }
+    updateData(d => {
+      if (!d.wise) d.wise = { transactions: [] };
+      d.wise = { ...d.wise, transactions: [...(d.wise.transactions||[]), {
+        id: Date.now(), tipo, valor: v, desc: desc.trim(), data: data_
+      }]};
+      return d;
+    });
+    setValor(""); setDesc(""); setData_(todayStr()); setShowForm(false);
+  }
+  function handleDelete(id) {
+    if (!window.confirm("Apagar este lançamento?")) return;
+    updateData(d => {
+      d.wise = { ...d.wise, transactions: (d.wise.transactions||[]).filter(t=>t.id!==id) };
+      return d;
+    });
+  }
+
+  const fmtW = n => "€ " + Number(n).toLocaleString("pt-PT",{minimumFractionDigits:2,maximumFractionDigits:2});
+
+  return (
+    <div>
+      {/* botão no topo */}
+      {!showForm && (
+        <button onClick={()=>setShowForm(true)} style={{ width:"100%", padding:10, background:"#185FA5", color:"#fff", border:"none", borderRadius:8, fontSize:14, fontWeight:500, cursor:"pointer", marginBottom:12 }}>
+          + Novo Lançamento
+        </button>
+      )}
+
+      {/* resumo */}
+      <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr 1fr", gap:8, marginBottom:12 }}>
+        <div style={{ background:T.metric, borderRadius:10, padding:"10px 8px", textAlign:"center", border:`0.5px solid ${T.border}` }}>
+          <div style={{ fontSize:10, color:T.textMuted, marginBottom:4 }}>Entradas</div>
+          <div style={{ fontSize:14, fontWeight:700, color:"#1D9E75" }}>{fmtW(entradas)}</div>
+        </div>
+        <div style={{ background:T.metric, borderRadius:10, padding:"10px 8px", textAlign:"center", border:`0.5px solid ${T.border}` }}>
+          <div style={{ fontSize:10, color:T.textMuted, marginBottom:4 }}>Saídas</div>
+          <div style={{ fontSize:14, fontWeight:700, color:"#E24B4A" }}>{fmtW(saidas)}</div>
+        </div>
+        <div style={{ background:T.metric, borderRadius:10, padding:"10px 8px", textAlign:"center", border:`0.5px solid ${T.border}` }}>
+          <div style={{ fontSize:10, color:T.textMuted, marginBottom:4 }}>Saldo</div>
+          <div style={{ fontSize:14, fontWeight:700, color:saldo>=0?"#185FA5":"#E24B4A" }}>{fmtW(saldo)}</div>
+        </div>
+      </div>
+
+      {/* modal novo lançamento */}
+      {showForm && (
+        <div style={{ position:"fixed",inset:0,background:"rgba(0,0,0,.5)",zIndex:999,display:"flex",alignItems:"center",justifyContent:"center" }}>
+          <div style={{ background:T.card,borderRadius:14,padding:24,width:"90%",maxWidth:400,boxShadow:"0 8px 32px rgba(0,0,0,.25)",position:"relative" }}>
+            <button onClick={()=>{setShowForm(false);setValor("");setDesc("");}} style={{ position:"absolute",top:12,right:14,background:"none",border:"none",fontSize:18,cursor:"pointer",color:T.textMuted }}>✕</button>
+            <div style={{ fontSize:15,fontWeight:700,color:T.text,marginBottom:14 }}>Novo lançamento Wise</div>
+            {/* tipo */}
+            <div style={{ display:"flex",gap:8,marginBottom:12 }}>
+              {[["income","Entrada","#1D9E75"],["expense","Saída","#E24B4A"]].map(([v,l,c])=>(
+                <button key={v} onClick={()=>setTipo(v)}
+                  style={{ flex:1,padding:8,borderRadius:8,border:`2px solid ${tipo===v?c:T.border}`,background:tipo===v?c:"transparent",color:tipo===v?"#fff":T.text,fontWeight:600,cursor:"pointer",fontSize:13 }}>
+                  {l}
+                </button>
+              ))}
+            </div>
+            <div style={{ display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:10 }}>
+              <div>
+                <div style={{ fontSize:11,color:T.textMuted,marginBottom:4 }}>Valor (€)</div>
+                <input style={{ width:"100%",padding:"8px 10px",borderRadius:8,border:`1px solid ${T.border}`,background:T.input,color:T.inputText,fontSize:14,boxSizing:"border-box" }}
+                  type="number" inputMode="decimal" placeholder="0,00" min="0" step="0.01" value={valor} onChange={e=>setValor(e.target.value)}/>
+              </div>
+              <div>
+                <div style={{ fontSize:11,color:T.textMuted,marginBottom:4 }}>Data</div>
+                <input style={{ width:"100%",padding:"8px 10px",borderRadius:8,border:`1px solid ${T.border}`,background:T.input,color:T.inputText,fontSize:14,boxSizing:"border-box" }}
+                  type="date" value={data_} onChange={e=>setData_(e.target.value)}/>
+              </div>
+            </div>
+            <div style={{ marginBottom:12 }}>
+              <div style={{ fontSize:11,color:T.textMuted,marginBottom:4 }}>Descrição (opcional)</div>
+              <input style={{ width:"100%",padding:"8px 10px",borderRadius:8,border:`1px solid ${T.border}`,background:T.input,color:T.inputText,fontSize:14,boxSizing:"border-box" }}
+                type="text" placeholder="Ex: Recarga, Compra online..." value={desc} onChange={e=>setDesc(e.target.value)}/>
+            </div>
+            <button onClick={handleSave} style={{ width:"100%",padding:10,background:"#185FA5",color:"#fff",border:"none",borderRadius:8,fontSize:14,fontWeight:600,cursor:"pointer" }}>Salvar</button>
+          </div>
+        </div>
+      )}
+
+      {/* lista */}
+      {txs.length===0 ? (
+        <div style={{ textAlign:"center",color:T.textMuted,padding:24,fontSize:14 }}>Nenhum lançamento ainda.</div>
+      ) : (
+        <div style={{ background:T.card,borderRadius:12,border:`0.5px solid ${T.border}`,overflow:"hidden" }}>
+          {[...txs].sort((a,b)=>b.data.localeCompare(a.data)).map((t,i,arr)=>(
+            <div key={t.id} style={{ display:"flex",alignItems:"center",gap:10,padding:"12px 14px",borderBottom:i<arr.length-1?`0.5px solid ${T.border}`:"none" }}>
+              <div style={{ width:8,height:8,borderRadius:"50%",background:t.tipo==="income"?"#1D9E75":"#E24B4A",flexShrink:0 }}/>
+              <div style={{ flex:1 }}>
+                <div style={{ fontSize:13,fontWeight:500,color:T.text }}>{t.desc||( t.tipo==="income"?"Entrada":"Saída")}</div>
+                <div style={{ fontSize:11,color:T.textMuted }}>{t.data.split("-").reverse().join("/")}</div>
+              </div>
+              <div style={{ fontSize:14,fontWeight:700,color:t.tipo==="income"?"#1D9E75":"#E24B4A" }}>
+                {t.tipo==="income"?"+":"-"} {fmtW(t.valor)}
+              </div>
+              <button onClick={()=>handleDelete(t.id)} style={{ background:"none",border:"none",color:"#E24B4A",cursor:"pointer",fontSize:14,padding:4 }}>✕</button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ============================================================
+// DESAFIO DAS 52 SEMANAS (€)
+// data.desafio52 = { semanas: { "1": { valor?: number, feito?: boolean }, ... } }
+// - Semana 1 = 1 € por padrão; cada semana seguinte = valor da anterior + 1 €
+// - "valor" só existe quando o usuário edita o depósito daquela semana
+// - Só contam como guardado as semanas marcadas como Feito
+// ============================================================
+function Desafio52({ data, updateData, T }) {
+  const semanas = (data.desafio52 || {}).semanas || {};
+  const [editN, setEditN]     = useState(null);
+  const [editVal, setEditVal] = useState("");
+
+  const rows = [];
+  let prev = 0, acum = 0;
+  for (let n = 1; n <= 52; n++) {
+    const s = semanas[n] || {};
+    const valor = (s.valor !== undefined && s.valor !== null) ? s.valor : (n === 1 ? 1 : prev + 1);
+    prev = valor;
+    acum += valor;
+    rows.push({ n, valor, feito: !!s.feito, manual: s.valor !== undefined && s.valor !== null, acum });
+  }
+  const meta      = rows.reduce((s, r) => s + r.valor, 0);
+  const guardado  = rows.filter(r => r.feito).reduce((s, r) => s + r.valor, 0);
+  const falta     = Math.max(0, meta - guardado);
+  const progresso = meta > 0 ? guardado / meta : 0;
+  const qtdFeitas = rows.filter(r => r.feito).length;
+
+  function setSemana(n, patch, removeKeys) {
+    updateData(d => {
+      const base = (d.desafio52 || {}).semanas || {};
+      const atual = { ...(base[n] || {}), ...patch };
+      (removeKeys || []).forEach(k => { delete atual[k]; });
+      d.desafio52 = { ...(d.desafio52 || {}), semanas: { ...base, [n]: atual } };
+      return d;
+    });
+  }
+  function toggleFeito(r) { setSemana(r.n, { feito: !r.feito }); }
+  function openEdit(r)    { setEditN(r.n); setEditVal(String(r.valor)); }
+  function closeEdit()    { setEditN(null); setEditVal(""); }
+  function saveEdit() {
+    const v = parseFloat(editVal);
+    if (isNaN(v) || v < 0) { alert("Informe um valor válido."); return; }
+    setSemana(editN, { valor: v });
+    closeEdit();
+  }
+  function restoreAuto() {
+    setSemana(editN, {}, ["valor"]);
+    closeEdit();
+  }
+
+  const card = { background:T.metric, borderRadius:10, padding:"10px 8px", textAlign:"center", border:`0.5px solid ${T.border}` };
+  const cols = "44px 1fr 1fr 92px";
+
+  return (
+    <div>
+      {/* resumo */}
+      <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:8, marginBottom:10 }}>
+        <div style={card}>
+          <div style={{ fontSize:10, color:T.textMuted, marginBottom:4 }}>Meta planejada</div>
+          <div style={{ fontSize:15, fontWeight:700, color:T.text }}>{fmt(meta)}</div>
+        </div>
+        <div style={card}>
+          <div style={{ fontSize:10, color:T.textMuted, marginBottom:4 }}>Total guardado</div>
+          <div style={{ fontSize:15, fontWeight:700, color:"#1D9E75" }}>{fmt(guardado)}</div>
+        </div>
+        <div style={card}>
+          <div style={{ fontSize:10, color:T.textMuted, marginBottom:4 }}>Falta para a meta</div>
+          <div style={{ fontSize:15, fontWeight:700, color:"#BA7517" }}>{fmt(falta)}</div>
+        </div>
+        <div style={card}>
+          <div style={{ fontSize:10, color:T.textMuted, marginBottom:4 }}>Progresso</div>
+          <div style={{ fontSize:15, fontWeight:700, color:"#185FA5" }}>{(progresso*100).toFixed(1).replace(".",",")}%</div>
+          <div style={{ fontSize:9, color:T.textMuted, marginTop:2 }}>{qtdFeitas}/52 semanas</div>
+        </div>
+      </div>
+      <div style={{ height:8, background:T.bg2, borderRadius:6, overflow:"hidden", marginBottom:12, border:`0.5px solid ${T.border}` }}>
+        <div style={{ width:`${Math.min(100, progresso*100)}%`, height:"100%", background:"#1D9E75", transition:"width .3s" }}/>
+      </div>
+
+      {/* tabela */}
+      <div style={{ background:T.card, borderRadius:12, border:`0.5px solid ${T.border}`, overflow:"hidden" }}>
+        <div style={{ display:"grid", gridTemplateColumns:cols, gap:6, padding:"8px 12px", background:T.bg2, fontSize:10, fontWeight:600, color:T.textMuted, textTransform:"uppercase", letterSpacing:".04em" }}>
+          <div>Sem.</div><div>Depósito</div><div>Acumulado</div><div style={{ textAlign:"center" }}>Status</div>
+        </div>
+        {rows.map((r, i) => (
+          <div key={r.n} style={{ display:"grid", gridTemplateColumns:cols, gap:6, alignItems:"center", padding:"9px 12px", borderBottom: i < rows.length-1 ? `0.5px solid ${T.border}` : "none", opacity: r.feito ? 0.9 : 1 }}>
+            <div style={{ fontSize:13, fontWeight:600, color:T.textMuted }}>{r.n}</div>
+            <div onClick={()=>openEdit(r)} style={{ fontSize:13, fontWeight:600, color: r.feito ? "#1D9E75" : T.text, cursor:"pointer" }}>
+              {fmt(r.valor)} <span style={{ fontSize:11, color:T.textMuted }}>✏️</span>
+            </div>
+            <div style={{ fontSize:13, color:T.textMuted }}>{fmt(r.acum)}</div>
+            <button onClick={()=>toggleFeito(r)}
+              style={{ padding:"5px 0", borderRadius:14, border:`1.5px solid ${r.feito?"#1D9E75":T.border}`, background:r.feito?"#1D9E75":"transparent", color:r.feito?"#fff":T.textMuted, fontSize:11, fontWeight:600, cursor:"pointer" }}>
+              {r.feito ? "✓ Feito" : "Pendente"}
+            </button>
+          </div>
+        ))}
+      </div>
+
+      {/* modal editar depósito */}
+      {editN !== null && (
+        <div style={{ position:"fixed",inset:0,background:"rgba(0,0,0,.5)",zIndex:999,display:"flex",alignItems:"center",justifyContent:"center" }}>
+          <div style={{ background:T.card,borderRadius:14,padding:24,width:"90%",maxWidth:400,boxShadow:"0 8px 32px rgba(0,0,0,.25)",position:"relative" }}>
+            <button onClick={closeEdit} style={{ position:"absolute",top:12,right:14,background:"none",border:"none",fontSize:18,cursor:"pointer",color:T.textMuted,lineHeight:1 }}>✕</button>
+            <ST T={T}>Depósito da semana {editN}</ST>
+            <div style={{ fontSize:12, color:T.textMuted, marginBottom:10 }}>
+              As semanas seguintes passam a somar +1 € a partir deste valor.
+            </div>
+            <FG label="Valor (€)" T={T}>
+              <input style={iStyle(T)} type="number" inputMode="decimal" min="0" step="0.01" value={editVal} onChange={e=>setEditVal(e.target.value)} autoFocus/>
+            </FG>
+            <div style={{ display:"flex", gap:8, marginTop:12 }}>
+              <button onClick={saveEdit} style={{ flex:2, padding:10, background:"#1a1a1a", color:"#fff", border:"none", borderRadius:8, fontSize:14, fontWeight:500, cursor:"pointer" }}>Salvar</button>
+              <button onClick={closeEdit} style={{ ...bSm(T), flex:1 }}>Cancelar</button>
+            </div>
+            {(semanas[editN] || {}).valor !== undefined && (semanas[editN] || {}).valor !== null && (
+              <button onClick={restoreAuto} style={{ ...bSm(T), width:"100%", marginTop:8 }}>Voltar ao automático (anterior + 1 €)</button>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -1558,6 +1909,7 @@ function Settings({ data, updateData, T }) {
   const [limitVal,setLimitVal]=useState(data.limit||"");
   const [showChangePwd,setShowChangePwd]=useState(false);
   const [oldPwd,setOldPwd]=useState(""),[newPwd,setNewPwd]=useState(""),[confirmPwd,setConfirmPwd]=useState(""),[pwdMsg,setPwdMsg]=useState("");
+  const [showExport,setShowExport]=useState(false);
 
   function saveLimit(){const val=parseFloat(limitVal);if(!val||val<=0){alert("Digite um valor válido.");return;}updateData(d=>{d.limit=val;return d;});alert("Limite salvo: "+fmt(val));}
   function clearAll(){if(!window.confirm("Tem certeza? Todos os dados serão apagados."))return;updateData(()=>defaultData());setLimitVal("");}
@@ -1584,6 +1936,18 @@ function Settings({ data, updateData, T }) {
           <FG label="Confirmar novo PIN" T={T}><PinInput value={confirmPwd} onChange={setConfirmPwd} T={T} onEnter={handleChangePwd}/></FG>
           {pwdMsg&&<div style={{ fontSize:13,color:pwdMsg.startsWith("✓")?"#1D9E75":"#E24B4A",marginBottom:8 }}>{pwdMsg}</div>}
           <button onClick={handleChangePwd} style={{ width:"100%",padding:9,background:"#1a1a1a",color:"#fff",border:"none",borderRadius:8,fontSize:13,fontWeight:500,cursor:"pointer" }}>Confirmar alteração</button>
+        </div>
+      )}
+      <div style={row}><div><div style={{ fontSize:13,fontWeight:500,color:T.text }}>📤 Exportar dados</div><div style={{ fontSize:11,color:T.textMuted,marginTop:2 }}>Copia os dados para migração</div></div><button style={bSm(T)} onClick={()=>setShowExport(!showExport)}>Exportar</button></div>
+      {showExport&&(
+        <div style={{ background:T.bg2,borderRadius:10,padding:14,marginBottom:8 }}>
+          <div style={{ fontSize:12,color:T.textMuted,marginBottom:8 }}>Seleciona tudo abaixo e copia:</div>
+          <textarea
+            readOnly
+            value={JSON.stringify(data)}
+            style={{ width:"100%",height:120,fontFamily:"monospace",fontSize:10,padding:8,borderRadius:8,border:`0.5px solid ${T.border}`,background:T.input,color:T.inputText,resize:"none" }}
+            onFocus={e=>e.target.select()}
+          />
         </div>
       )}
       <div style={{ ...row,borderBottom:"none" }}><div><div style={{ fontSize:13,fontWeight:500,color:T.text }}>Apagar todos os dados</div><div style={{ fontSize:11,color:T.textMuted,marginTop:2 }}>Remove tudo (não pode ser desfeito)</div></div><button style={{ ...bSm(T),color:"#E24B4A",borderColor:"#E24B4A" }} onClick={clearAll}>Apagar</button></div>
