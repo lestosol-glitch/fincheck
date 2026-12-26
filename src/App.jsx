@@ -1905,11 +1905,92 @@ function Categories({ data, updateData, T }) {
 // ============================================================
 // CONFIGURAÇÕES
 // ============================================================
+// Lê o CSV exportado pelo Histórico: "Data";"Tipo";"Categoria";"Descrição";"Valor (€)"
+// Ignora cabeçalho, linhas em branco e linhas de total (só aceita linhas com data dd/mm/aaaa).
+function parseCsvFincheck(text) {
+  const t = String(text || "").replace(/^\uFEFF/, "");
+  const linhas = []; let campo = "", linha = [], aspas = false;
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (aspas) {
+      if (c === '"') { if (t[i+1] === '"') { campo += '"'; i++; } else aspas = false; }
+      else campo += c;
+    } else if (c === '"') aspas = true;
+    else if (c === ";") { linha.push(campo); campo = ""; }
+    else if (c === "\n" || c === "\r") {
+      if (c === "\r" && t[i+1] === "\n") i++;
+      linha.push(campo); linhas.push(linha); linha = []; campo = "";
+    } else campo += c;
+  }
+  if (campo !== "" || linha.length) { linha.push(campo); linhas.push(linha); }
+
+  const out = [];
+  linhas.forEach(l => {
+    const m = (l[0] || "").trim().match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+    if (!m) return;
+    const tipoTxt = (l[1] || "").trim().toLowerCase();
+    const type = tipoTxt.startsWith("entrada") ? "income" : (tipoTxt.startsWith("sa") ? "expense" : null);
+    if (!type) return;
+    let v = String(l[4] || "").replace(/[^\d,.\-]/g, "");
+    if (v.includes(",")) v = v.replace(/\./g, "").replace(",", ".");
+    const value = Math.abs(parseFloat(v));
+    if (!value || isNaN(value)) return;
+    const dt = new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]));
+    if (dt.getMonth() !== Number(m[2]) - 1) return;
+    out.push({
+      date: m[3] + "-" + m[2] + "-" + m[1],
+      type,
+      category: (l[2] || "").trim() || "Outros",
+      description: (l[3] || "").trim(),
+      value: Math.round(value * 100) / 100,
+    });
+  });
+  return out;
+}
+
 function Settings({ data, updateData, T }) {
   const [limitVal,setLimitVal]=useState(data.limit||"");
   const [showChangePwd,setShowChangePwd]=useState(false);
   const [oldPwd,setOldPwd]=useState(""),[newPwd,setNewPwd]=useState(""),[confirmPwd,setConfirmPwd]=useState(""),[pwdMsg,setPwdMsg]=useState("");
   const [showExport,setShowExport]=useState(false);
+  const fileRef = useRef(null);
+  const [imp,setImp]=useState(null);       // { rows, novas } aguardando confirmação
+  const [impMsg,setImpMsg]=useState("");
+
+  function onPickCsv(e){
+    const f = e.target.files && e.target.files[0];
+    e.target.value = "";
+    if(!f) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const rows = parseCsvFincheck(reader.result);
+      if(rows.length===0){ setImp(null); setImpMsg("Não encontrei lançamentos nesse arquivo. Use o CSV exportado pelo Histórico."); return; }
+      const novas = [...new Set(rows.map(r=>r.category))].filter(c=>!data.categories.includes(c));
+      setImpMsg(""); setImp({ rows, novas });
+    };
+    reader.readAsText(f, "utf-8");
+  }
+  function confirmarImport(){
+    if(!imp) return;
+    // Evita duplicar: lançamentos idênticos que já existem são pulados (respeitando repetições legítimas)
+    const sig = (d,t,c,desc,v) => [d,t,c,(desc||"").trim(),Number(v).toFixed(2)].join("|");
+    const cont = {};
+    (data.transactions||[]).forEach(t=>{ const k=sig(t.date,t.type,t.category,t.description,t.value); cont[k]=(cont[k]||0)+1; });
+    const toAdd = []; let repetidas = 0;
+    imp.rows.forEach(r=>{
+      const k = sig(r.date,r.type,r.category,r.description,r.value);
+      if(cont[k]>0){ cont[k]--; repetidas++; } else toAdd.push(r);
+    });
+    const base = Date.now()*1000;
+    updateData(d=>{
+      toAdd.forEach((r,i)=>{ d.transactions.push({ id: base+i, type:r.type, value:r.value, date:r.date, category:r.category, description:r.description, recurring:false }); });
+      imp.novas.forEach(c=>{ if(!d.categories.includes(c)) d.categories.push(c); });
+      d.categories = [...d.categories].sort((a,b)=>a.localeCompare(b,'pt'));
+      return d;
+    });
+    setImp(null);
+    setImpMsg("✓ "+toAdd.length+" lançamento"+(toAdd.length!==1?"s":"")+" importado"+(toAdd.length!==1?"s":"")+(repetidas?" ("+repetidas+" já existiam e foram ignorados)":"")+".");
+  }
 
   function saveLimit(){const val=parseFloat(limitVal);if(!val||val<=0){alert("Digite um valor válido.");return;}updateData(d=>{d.limit=val;return d;});alert("Limite salvo: "+fmt(val));}
   function clearAll(){if(!window.confirm("Tem certeza? Todos os dados serão apagados."))return;updateData(()=>defaultData());setLimitVal("");}
@@ -1950,6 +2031,32 @@ function Settings({ data, updateData, T }) {
           />
         </div>
       )}
+      <div style={row}>
+        <div><div style={{ fontSize:13,fontWeight:500,color:T.text }}>📥 Importar CSV do Histórico</div><div style={{ fontSize:11,color:T.textMuted,marginTop:2 }}>Só acrescenta lançamentos, não apaga nada</div></div>
+        <button style={bSm(T)} onClick={()=>fileRef.current&&fileRef.current.click()}>Importar</button>
+        <input ref={fileRef} type="file" accept=".csv,text/csv,text/plain" onChange={onPickCsv} style={{ display:"none" }}/>
+      </div>
+      {impMsg && <div style={{ fontSize:12,padding:"8px 0",color:impMsg.startsWith("✓")?"#1D9E75":"#E24B4A" }}>{impMsg}</div>}
+      {imp && (() => {
+        const ent = imp.rows.filter(r=>r.type==="income"), sai = imp.rows.filter(r=>r.type==="expense");
+        const somaE = ent.reduce((s,r)=>s+r.value,0), somaS = sai.reduce((s,r)=>s+r.value,0);
+        const datas = imp.rows.map(r=>r.date).sort();
+        const br = d => d.split("-").reverse().join("/");
+        return (
+          <div style={{ background:T.bg2,borderRadius:10,padding:14,margin:"8px 0" }}>
+            <div style={{ fontSize:13,fontWeight:600,color:T.text,marginBottom:6 }}>Encontrei {imp.rows.length} lançamentos</div>
+            <div style={{ fontSize:12,color:T.textMuted,lineHeight:1.6,marginBottom:10 }}>
+              {ent.length} entradas ({fmt(somaE)}) e {sai.length} saídas ({fmt(somaS)})<br/>
+              Período: {br(datas[0])} a {br(datas[datas.length-1])}
+              {imp.novas.length>0 && <><br/>Categorias novas: {imp.novas.join(", ")}</>}
+            </div>
+            <div style={{ display:"flex",gap:8 }}>
+              <button onClick={confirmarImport} style={{ flex:2,padding:10,background:"#1D9E75",color:"#fff",border:"none",borderRadius:8,fontSize:14,fontWeight:600,cursor:"pointer" }}>Importar agora</button>
+              <button onClick={()=>setImp(null)} style={{ ...bSm(T),flex:1 }}>Cancelar</button>
+            </div>
+          </div>
+        );
+      })()}
       <div style={{ ...row,borderBottom:"none" }}><div><div style={{ fontSize:13,fontWeight:500,color:T.text }}>Apagar todos os dados</div><div style={{ fontSize:11,color:T.textMuted,marginTop:2 }}>Remove tudo (não pode ser desfeito)</div></div><button style={{ ...bSm(T),color:"#E24B4A",borderColor:"#E24B4A" }} onClick={clearAll}>Apagar</button></div>
     </Card>
   );
