@@ -6,12 +6,12 @@ import { getFirestore, doc, getDoc, setDoc, onSnapshot } from "firebase/firestor
 // FIREBASE CONFIG
 // ============================================================
 const firebaseConfig = {
-  apiKey: "AIzaSyCQPhkg_xngYwKrehs_GacUaAk37qNrvEo",
-  authDomain: "fincheck-3d69c.firebaseapp.com",
-  projectId: "fincheck-3d69c",
-  storageBucket: "fincheck-3d69c.firebasestorage.app",
-  messagingSenderId: "976148078074",
-  appId: "1:976148078074:web:3600c8d4f121dd20f11843",
+  apiKey: "AIzaSyCaEhyb7xQmNduTv42ibsHmSBTnW7fFTC8",
+  authDomain: "fincheck-e0517.firebaseapp.com",
+  projectId: "fincheck-e0517",
+  storageBucket: "fincheck-e0517.firebasestorage.app",
+  messagingSenderId: "555315515742",
+  appId: "1:555315515742:web:f5e6a85bcc736d45de3fcf",
 };
 const fbApp = initializeApp(firebaseConfig);
 const db    = getFirestore(fbApp);
