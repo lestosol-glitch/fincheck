@@ -152,7 +152,7 @@ function AuthScreen({ onLogin, dark }) {
       <div style={{ width:"100%", maxWidth:340, background:T.card, borderRadius:20, padding:32, border:`0.5px solid ${T.border}` }}>
         <div style={{ textAlign:"center", marginBottom:28 }}>
           <div style={{ fontSize:40, marginBottom:8 }}>💰</div>
-          <div style={{ fontSize:24, fontWeight:700, color:T.text }}>FinCheck</div>
+          <div style={{ fontSize:24, fontWeight:700, color:T.text }}>Finanças do Casal</div>
           <div style={{ fontSize:13, color:T.textMuted, marginTop:4 }}>
             {isNew ? "Crie um PIN para proteger o app" : "Digite seu PIN para entrar"}
           </div>
@@ -203,7 +203,10 @@ export default function App() {
   const [loading, setLoading]     = useState(true);
   const [quickOpen, setQuickOpen] = useState(false);
   const [loggedIn, setLoggedIn]   = useState(false);
+  const [bannerFechado, setBannerFechado] = useState(false);
   const isSyncing = useRef(false);
+  const [usuario, setUsuarioState] = useState(() => { try { return localStorage.getItem("fincheck_usuario") || ""; } catch { return ""; } });
+  function escolherUsuario(u) { try { localStorage.setItem("fincheck_usuario", u); } catch {} setUsuarioState(u); }
 
   const dark = data.darkMode || false;
   const T    = getTheme(dark);
@@ -246,8 +249,16 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [data, loading]);
 
+  // Carimba o autor (D/L) nos lançamentos novos criados por este aparelho
+  function stampAutor(prev, next) {
+    if (!usuario || !next || !next.transactions) return next;
+    const ids = new Set((prev.transactions||[]).map(t => t.id));
+    const txs = next.transactions.map(t => (t.autor || ids.has(t.id)) ? t : { ...t, autor: usuario });
+    return { ...next, transactions: txs };
+  }
+
   function updateData(fn) {
-    setData(prev => fn({
+    setData(prev => stampAutor(prev, fn({
       ...prev,
       transactions: [...prev.transactions],
       categories:   [...prev.categories],
@@ -256,7 +267,7 @@ export default function App() {
       compromissos: [...(prev.compromissos||[])],
       planejados:   [...(prev.planejados||[])],
       wise:         { ...(prev.wise||{}), transactions: [...((prev.wise||{}).transactions||[])] },
-    }));
+    })));
   }
 
   if (loading) {
@@ -264,7 +275,7 @@ export default function App() {
     return (
       <div style={{ minHeight:"100vh", display:"flex", alignItems:"center", justifyContent:"center", background:T2.bg, flexDirection:"column", gap:14 }}>
         <div style={{ fontSize:36 }}>💰</div>
-        <div style={{ fontSize:18, fontWeight:600, color:T2.text }}>FinCheck</div>
+        <div style={{ fontSize:18, fontWeight:600, color:T2.text }}>Finanças do Casal</div>
         <div style={{ fontSize:13, color:T2.textMuted }}>Carregando dados…</div>
       </div>
     );
@@ -275,9 +286,29 @@ export default function App() {
   // Mostra tela de bloqueio se não autenticado
   if (!loggedIn) return <AuthScreen onLogin={() => setLoggedIn(true)} dark={dark} />;
 
-  const pages  = ["dashboard","add","history","compromissos","investimentos","wise","categories","settings"];
-  const icons  = ["▦","＋","☰","📌","📈","💱","◈","⚙"];
-  const labels = ["Início","Registrar","Histórico","Fixas","Investimentos","Wise","Categorias","Alertas"];
+  // Primeira vez neste aparelho: quem é você?
+  if (!usuario) {
+    const btn = { width:"100%", padding:16, borderRadius:12, border:`0.5px solid ${T.border}`, background:T.card, color:T.text, fontSize:16, fontWeight:600, cursor:"pointer", marginBottom:10 };
+    return (
+      <div style={{ minHeight:"100vh", display:"flex", alignItems:"center", justifyContent:"center", background:T.bg, padding:20, boxSizing:"border-box" }}>
+        <div style={{ width:"100%", maxWidth:340, textAlign:"center" }}>
+          <div style={{ fontSize:36, marginBottom:8 }}>👫</div>
+          <div style={{ fontSize:20, fontWeight:700, color:T.text, marginBottom:4 }}>Quem está usando?</div>
+          <div style={{ fontSize:12, color:T.textMuted, marginBottom:18 }}>Os lançamentos ficam marcados com a sua letra no Histórico. Dá para trocar em Alertas.</div>
+          <button style={btn} onClick={()=>escolherUsuario("L")}>L — Leandro</button>
+          <button style={btn} onClick={()=>escolherUsuario("D")}>D — Débora</button>
+        </div>
+      </div>
+    );
+  }
+
+  const hoje = new Date();
+  const mesBackup = (() => { try { return localStorage.getItem("fincheck_backup_mes") || ""; } catch { return ""; } })();
+  const mostrarBackup = hoje.getDate() === 1 && mesBackup !== currentMonthKey() && !bannerFechado;
+
+  const pages  = ["dashboard","add","history","compromissos","poupanca","investimentos","categories","settings"];
+  const icons  = ["▦","＋","☰","📌","🐖","📈","◈","⚙"];
+  const labels = ["Início","Registrar","Histórico","Fixas","Poupança","Investimentos","Categorias","Alertas"];
 
   return (
     <div style={{ maxWidth:680, margin:"0 auto", padding:"16px 10px", fontFamily:"system-ui,sans-serif", fontSize:14, color:T.text, background:T.bg, minHeight:"100vh", overflowX:"hidden", boxSizing:"border-box", width:"100%" }}>
@@ -285,16 +316,24 @@ export default function App() {
       {/* HEADER — sem botão de sair */}
       <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:12 }}>
         <div>
-          <div style={{ fontSize:22, fontWeight:600, color:T.text }}>FinCheck</div>
+          <div style={{ fontSize:22, fontWeight:600, color:T.text }}>Finanças do Casal</div>
           <div style={{ fontSize:12, color:T.textMuted, marginTop:2 }}>{monthLabel(currentMonthKey())}</div>
         </div>
         <div style={{ display:"flex", gap:8, alignItems:"center" }}>
           <button onClick={toggleDark} style={{ background:"none", border:`0.5px solid ${T.border}`, borderRadius:8, padding:"4px 10px", cursor:"pointer", fontSize:16, color:T.text }}>
             {dark ? "☀️" : "🌙"}
           </button>
-          <div style={{ fontSize:11, background:T.metric, border:`0.5px solid ${T.border}`, borderRadius:8, padding:"4px 10px", color:T.textMuted }}>v1.6</div>
+          <div style={{ fontSize:11, background:T.metric, border:`0.5px solid ${T.border}`, borderRadius:8, padding:"4px 10px", color:T.textMuted }}>v1.7</div>
         </div>
       </div>
+
+      {mostrarBackup && (
+        <div style={{ background:"#FFF4DC", border:"0.5px solid #BA7517", borderRadius:12, padding:"10px 12px", marginBottom:12, display:"flex", alignItems:"center", gap:10, color:"#5A3A00" }}>
+          <div style={{ flex:1, fontSize:13, fontWeight:600 }}>🔔 Não se esqueça do backup!</div>
+          <button onClick={()=>{ baixarBackup(data); setBannerFechado(true); }} style={{ padding:"7px 12px", background:"#BA7517", color:"#fff", border:"none", borderRadius:8, fontSize:12, fontWeight:600, cursor:"pointer" }}>Fazer backup</button>
+          <button onClick={()=>setBannerFechado(true)} style={{ background:"none", border:"none", fontSize:16, cursor:"pointer", color:"#5A3A00" }}>✕</button>
+        </div>
+      )}
 
       {/* BOTÃO RÁPIDO */}
       <button onClick={() => setQuickOpen(true)} style={{ width:"100%", padding:"12px", background:"#1D9E75", color:"#fff", border:"none", borderRadius:12, fontSize:15, fontWeight:600, cursor:"pointer", marginBottom:14, display:"flex", alignItems:"center", justifyContent:"center", gap:8 }}>
@@ -316,12 +355,93 @@ export default function App() {
       {page==="add"        && <AddTransaction data={data} updateData={updateData} T={T} />}
       {page==="history"    && <History    data={data} updateData={updateData} T={T} />}
       {page==="investimentos" && <Investimentos data={data} updateData={updateData} T={T} />}
-      {page==="wise"       && <Wise       data={data} updateData={updateData} T={T} />}
+      {page==="poupanca"   && <Poupanca   data={data} updateData={updateData} T={T} />}
       {page==="categories" && <Categories data={data} updateData={updateData} T={T} />}
       {page==="compromissos" && <Compromissos data={data} updateData={updateData} T={T} />}
-      {page==="settings"   && <Settings   data={data} updateData={updateData} T={T} />}
+      {page==="settings"   && <Settings   data={data} updateData={updateData} T={T} usuario={usuario} setUsuario={escolherUsuario} />}
     </div>
   );
+}
+
+
+// ============================================================
+// HELPERS — planejados e backup
+// ============================================================
+function nextMonthKey(mk) {
+  const [y, m] = mk.split("-").map(Number);
+  const d = new Date(y, m, 1); // m já é "mês seguinte" (0-based)
+  return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0");
+}
+// Marca/desmarca um planejado e cria/remove o gasto real no Histórico (muta d)
+function togglePlanejadoD(d, id) {
+  const idStr = String(id);
+  const p = (d.planejados || []).find(x => String(x.id) === idStr);
+  if (!p) return d;
+  const novoPago = !p.pago;
+  d.planejados = d.planejados.map(x => String(x.id) === idStr ? { ...x, pago: novoPago } : x);
+  if (novoPago) {
+    d.transactions = [...(d.transactions || []), {
+      id: Date.now() + Math.floor(Math.random() * 9999),
+      type: "expense", value: p.valor, category: "Planejados", description: p.nome,
+      date: todayStr(), _fromPlanejado: idStr, _mesPago: p.mes,
+    }];
+  } else {
+    d.transactions = (d.transactions || []).filter(t => !(String(t._fromPlanejado) === idStr));
+  }
+  return d;
+}
+// Joga um planejado ainda não pago para o mês seguinte (muta d)
+function movePlanejadoD(d, id) {
+  const idStr = String(id);
+  d.planejados = (d.planejados || []).map(x =>
+    String(x.id) === idStr && !x.pago ? { ...x, mes: nextMonthKey(x.mes) } : x);
+  return d;
+}
+
+function csvCell(v) { return '"' + String(v === undefined || v === null ? "" : v).replace(/"/g, '""') + '"'; }
+function numBR(n) { return String(Number(n || 0)).replace(".", ","); }
+function dataBR(d) { return d ? d.split("-").reverse().join("/") : ""; }
+
+// Backup completo: todas as abas em um único CSV (seções separadas por linha em branco)
+function buildBackupCsv(data) {
+  const L = [];
+  const sec = (titulo, cab, linhas) => {
+    L.push([csvCell("## " + titulo)].join(";"));
+    L.push(cab.map(csvCell).join(";"));
+    linhas.forEach(r => L.push(r.map(csvCell).join(";")));
+    L.push("");
+  };
+  sec("LANCAMENTOS", ["Data","Tipo","Categoria","Descricao","Valor (EUR)","Autor"],
+    [...(data.transactions||[])].sort((a,b)=>a.date.localeCompare(b.date)).map(t =>
+      [dataBR(t.date), t.type==="income"?"Entrada":"Saida", t.category, t.description||"", numBR(t.value), t.autor||""]));
+  sec("CATEGORIAS", ["Categoria"], [...(data.categories||[])].sort((a,b)=>a.localeCompare(b,"pt")).map(c=>[c]));
+  sec("FIXAS", ["Nome","Valor (EUR)","Meses pagos"],
+    (data.compromissos||[]).map(c => [c.nome, numBR(c.valor), Object.keys(c.pago||{}).filter(k=>c.pago[k]).join(" ")]));
+  sec("PLANEJADOS", ["Nome","Valor (EUR)","Mes","Pago"],
+    (data.planejados||[]).map(p => [p.nome, numBR(p.valor), p.mes, p.pago?"Sim":"Nao"]));
+  sec("WISE", ["Data","Tipo","Valor","Descricao"],
+    ((data.wise||{}).transactions||[]).map(w => [dataBR(w.data), w.tipo, numBR(w.valor), w.desc||""]));
+  sec("DESAFIO 52", ["Inicio","Semana","Deposito (EUR)","Feito"],
+    Object.keys((data.desafio52||{}).semanas||{}).sort((a,b)=>a-b).map(n => {
+      const w = data.desafio52.semanas[n];
+      return [(data.desafio52||{}).inicio||"", n, w.valor!==undefined&&w.valor!==null?numBR(w.valor):"auto", w.feito?"Sim":"Nao"];
+    }));
+  sec("CAIXINHAS", ["Nome","Valor atual (R$)","Investido (R$)","Mes","Rendimento (R$)"],
+    (data.caixinhas||[]).flatMap(c => {
+      const h = c.historico||[];
+      return h.length ? h.map(x => [c.nome, numBR(c.valor), numBR(c.investido||c.valor), x.mes, numBR(x.valor)])
+                       : [[c.nome, numBR(c.valor), numBR(c.investido||c.valor), "", ""]];
+    }));
+  sec("FIIs", ["Dados (JSON)"], (data.fiis||[]).map(f => [JSON.stringify(f)]));
+  return "\uFEFF" + L.join("\n");
+}
+function baixarBackup(data) {
+  const blob = new Blob([buildBackupCsv(data)], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = "backup_financas_casal_" + todayStr() + ".csv"; a.click();
+  URL.revokeObjectURL(url);
+  try { localStorage.setItem("fincheck_backup_mes", currentMonthKey()); } catch {}
 }
 
 // ============================================================
@@ -423,25 +543,7 @@ function Dashboard({ data, T, updateData }) {
         }
       } else {
         // planejado
-        d.planejados = (d.planejados||[]).map(x =>
-          String(x.id) === itemIdStr ? { ...x, pago: !pagoAtual } : x
-        );
-        if (!pagoAtual) {
-          d.transactions = [...(d.transactions||[]), {
-            id: Date.now() + Math.floor(Math.random()*9999),
-            type: "expense",
-            value: item.valor,
-            category: "Planejados",
-            description: item.nome,
-            date: todayStr(),
-            _fromPlanejado: itemIdStr,
-            _mesPago: mk,
-          }];
-        } else {
-          d.transactions = (d.transactions||[]).filter(t =>
-            !(String(t._fromPlanejado) === itemIdStr && t._mesPago === mk)
-          );
-        }
+        togglePlanejadoD(d, item.id);
       }
       return d;
     });
@@ -523,7 +625,13 @@ function Dashboard({ data, T, updateData }) {
                       <div style={{ fontSize:10,color:T.textMuted }}>{c._tipo==="planejado"?"🗓 Planejado":"📌 Fixa"}</div>
                     </div>
                   </div>
-                  <div style={{ fontSize:14,fontWeight:700,color:pago?"#1D9E75":"#E24B4A" }}>{pago?"✓ Pago":`− ${fmt(c.valor)}`}</div>
+                  <div style={{ display:"flex",alignItems:"center",gap:8 }}>
+                    <div style={{ fontSize:14,fontWeight:700,color:pago?"#1D9E75":"#E24B4A" }}>{pago?"✓ Pago":`− ${fmt(c.valor)}`}</div>
+                    {c._tipo==="planejado" && !pago && (
+                      <button title="Jogar para o próximo mês" onClick={()=>{ updateData(d=>movePlanejadoD(d,c.id)); }}
+                        style={{ background:"none",border:`0.5px solid ${T.border}`,borderRadius:6,cursor:"pointer",fontSize:15,padding:"2px 8px",color:T.textMuted }}>→</button>
+                    )}
+                  </div>
                 </div>
               );
             })}
@@ -900,46 +1008,6 @@ function Caixinhas({ data, updateData, T }) {
     updateData(d => { d.caixinhas = d.caixinhas.filter(c => c.id !== id); return d; });
   }
 
-  function exportarCaixinhas() {
-    if (caixinhas.length === 0) { alert("Nenhuma caixinha para exportar."); return; }
-    // Cabeçalho geral
-    const linhas = [];
-    linhas.push(["FinCheck — Caixinhas Nubank", "", "", "", ""]);
-    linhas.push(["Exportado em", new Date().toLocaleDateString("pt-BR"), "", "", ""]);
-    linhas.push([""]);
-
-    caixinhas.forEach(c => {
-      const hist = [...(c.historico||[])].sort((a,b)=>a.mes.localeCompare(b.mes));
-      const totalRend = hist.reduce((s,h)=>s+h.valor,0);
-      const rentPct = c.investido > 0 ? ((totalRend/c.investido)*100).toFixed(2) : 0;
-
-      linhas.push([`CAIXINHA: ${c.nome}`, "", "", "", ""]);
-      linhas.push(["Valor investido", fmtBRL(c.investido||c.valor).replace("R$ ",""), "", "", ""]);
-      linhas.push(["Valor atual", fmtBRL(c.valor).replace("R$ ",""), "", "", ""]);
-      linhas.push(["Total rendido", fmtBRL(totalRend).replace("R$ ",""), "", "", ""]);
-      linhas.push(["Rentabilidade acumulada", rentPct+"%", "", "", ""]);
-      linhas.push([""]);
-      linhas.push(["Mês", "Valor rendido (R$)", "", "", ""]);
-      hist.forEach(h => linhas.push([monthLabel(h.mes), String(h.valor).replace(".",","), "", "", ""]));
-      linhas.push([""]);
-    });
-
-    // Resumo final
-    const totalInv = caixinhas.reduce((s,c)=>s+(c.investido||c.valor),0);
-    const totalAtual = caixinhas.reduce((s,c)=>s+c.valor,0);
-    const totalRend = caixinhas.reduce((s,c)=>s+(c.historico||[]).reduce((a,h)=>a+h.valor,0),0);
-    linhas.push(["RESUMO GERAL", "", "", "", ""]);
-    linhas.push(["Total investido", fmtBRL(totalInv).replace("R$ ",""), "", "", ""]);
-    linhas.push(["Total atual", fmtBRL(totalAtual).replace("R$ ",""), "", "", ""]);
-    linhas.push(["Total rendido", fmtBRL(totalRend).replace("R$ ",""), "", "", ""]);
-
-    const csv = linhas.map(r=>r.map(v=>`"${String(v).replace(/"/g,'""')}"`).join(";")).join("\n");
-    const blob = new Blob(["\uFEFF"+csv], { type:"text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a"); a.href=url; a.download="caixinhas_nubank.csv"; a.click();
-    URL.revokeObjectURL(url);
-  }
-
   const total = caixinhas.reduce((s, c) => s + c.valor, 0);
   const totalInvestido = caixinhas.reduce((s, c) => s + (c.investido || c.valor), 0);
   const totalRendido = caixinhas.reduce((s, c) => s + (c.historico||[]).reduce((a,h)=>a+h.valor,0), 0);
@@ -968,9 +1036,6 @@ function Caixinhas({ data, updateData, T }) {
             <div style={{ fontSize:12, fontWeight:600, color:"#1D9E75" }}>{rentGeral}%</div>
           </div>
         </div>
-        <button onClick={exportarCaixinhas} style={{ width:"100%", padding:9, background:"#1D9E75", color:"#fff", border:"none", borderRadius:8, fontSize:13, fontWeight:600, cursor:"pointer", display:"flex", alignItems:"center", justifyContent:"center", gap:6 }}>
-          📥 Exportar todas para Excel
-        </button>
       </Card>
 
       {/* LISTA */}
@@ -1418,10 +1483,7 @@ function Compromissos({ data, updateData, T }) {
     updateData(d => { d.planejados = (d.planejados||[]).filter(p => p.id !== id); return d; });
   }
   function togglePlanPago(p) {
-    updateData(d => {
-      d.planejados = (d.planejados||[]).map(x => x.id === p.id ? { ...x, pago: !x.pago } : x);
-      return d;
-    });
+    updateData(d => togglePlanejadoD(d, p.id));
   }
 
   // totais fixas
@@ -1534,7 +1596,7 @@ function Compromissos({ data, updateData, T }) {
         <Card T={T}>
           <ST T={T}>Gastos planejados</ST>
           <div style={{ fontSize:12, color:T.textMuted, marginBottom:8 }}>
-            Reserve valores para meses futuros. Não afeta o saldo atual — serve só para se planejar.
+            Reserve valores para meses futuros. Ao marcar como feito, o gasto entra no Histórico e abate do saldo. Se não der, use → para jogar para o próximo mês.
           </div>
         </Card>
 
@@ -1559,6 +1621,7 @@ function Compromissos({ data, updateData, T }) {
                     <div style={{ fontSize:13, fontWeight:500, color:p.pago?T.textMuted:T.text, textDecoration:p.pago?"line-through":"none" }}>{p.nome}</div>
                   </div>
                   <div style={{ fontSize:13, fontWeight:600, color:p.pago?"#1D9E75":"#BA7517" }}>{fmt(p.valor)}</div>
+                  {!p.pago && <button title="Jogar para o próximo mês" onClick={()=>updateData(d=>movePlanejadoD(d,p.id))} style={{ background:"none", border:`0.5px solid ${T.border}`, borderRadius:6, color:T.textMuted, cursor:"pointer", fontSize:14, padding:"1px 7px" }}>→</button>}
                   <button onClick={()=>handleEditPlan(p)} style={{ background:"none", border:"none", color:T.textMuted, cursor:"pointer", fontSize:14, padding:4 }}>✏️</button>
                   <button onClick={()=>handleDeletePlan(p.id)} style={{ background:"none", border:"none", color:"#E24B4A", cursor:"pointer", fontSize:14, padding:4 }}>✕</button>
                 </div>
@@ -1610,11 +1673,31 @@ function Investimentos({ data, updateData, T }) {
       <div style={{ display:"flex", gap:4, background:T.bg2, borderRadius:10, padding:4, marginBottom:14, border:`0.5px solid ${T.border}` }}>
         <button style={tabStyle(sub==="fiis")} onClick={()=>setSub("fiis")}>🏢 FIIs</button>
         <button style={tabStyle(sub==="caixinhas")} onClick={()=>setSub("caixinhas")}>🐷 Caixinhas</button>
-        <button style={tabStyle(sub==="desafio")} onClick={()=>setSub("desafio")}>🎯 Desafio 52</button>
       </div>
       {sub==="fiis"      && <FIIs      data={data} updateData={updateData} T={T}/>}
       {sub==="caixinhas" && <Caixinhas data={data} updateData={updateData} T={T}/>}
-      {sub==="desafio"   && <Desafio52 data={data} updateData={updateData} T={T}/>}
+    </div>
+  );
+}
+
+// ============================================================
+// POUPANÇA (wrapper com sub-abas: Wise e Desafio 52)
+// ============================================================
+function Poupanca({ data, updateData, T }) {
+  const [sub, setSub] = useState("wise");
+  const tabStyle = (active) => ({
+    flex:1, padding:"8px 4px", border:"none", borderRadius:8, cursor:"pointer", fontSize:13, fontWeight:600,
+    background: active ? "#1a1a1a" : "transparent",
+    color: active ? "#fff" : T.textMuted,
+  });
+  return (
+    <div>
+      <div style={{ display:"flex", gap:4, background:T.bg2, borderRadius:10, padding:4, marginBottom:14, border:`0.5px solid ${T.border}` }}>
+        <button style={tabStyle(sub==="wise")} onClick={()=>setSub("wise")}>💱 Wise</button>
+        <button style={tabStyle(sub==="desafio")} onClick={()=>setSub("desafio")}>🎯 Desafio 52</button>
+      </div>
+      {sub==="wise"    && <Wise      data={data} updateData={updateData} T={T}/>}
+      {sub==="desafio" && <Desafio52 data={data} updateData={updateData} T={T}/>}
     </div>
   );
 }
@@ -1765,6 +1848,22 @@ function Desafio52({ data, updateData, T }) {
     acum += valor;
     rows.push({ n, valor, feito: !!s.feito, manual: s.valor !== undefined && s.valor !== null, acum });
   }
+  const inicio = (data.desafio52 || {}).inicio || "2026-12-07";
+  const [iy, im, id0] = inicio.split("-").map(Number);
+  rows.forEach(r => {
+    const dt = new Date(iy, im - 1, id0 + 7 * (r.n - 1));
+    r.mes = dt.getFullYear() + "-" + String(dt.getMonth() + 1).padStart(2, "0");
+    r.data = String(dt.getDate()).padStart(2, "0") + "/" + String(dt.getMonth() + 1).padStart(2, "0");
+  });
+  const meses = [];
+  rows.forEach(r => {
+    let g = meses[meses.length - 1];
+    if (!g || g.mes !== r.mes) { g = { mes: r.mes, rows: [] }; meses.push(g); }
+    g.rows.push(r);
+  });
+  const hojeMk = currentMonthKey();
+  const [fechados, setFechados] = useState({});
+  const aberto = (mes) => fechados[mes] !== undefined ? !fechados[mes] : mes === hojeMk;
   const meta      = rows.reduce((s, r) => s + r.valor, 0);
   const guardado  = rows.filter(r => r.feito).reduce((s, r) => s + r.valor, 0);
   const falta     = Math.max(0, meta - guardado);
@@ -1823,25 +1922,53 @@ function Desafio52({ data, updateData, T }) {
         <div style={{ width:`${Math.min(100, progresso*100)}%`, height:"100%", background:"#1D9E75", transition:"width .3s" }}/>
       </div>
 
-      {/* tabela */}
-      <div style={{ background:T.card, borderRadius:12, border:`0.5px solid ${T.border}`, overflow:"hidden" }}>
-        <div style={{ display:"grid", gridTemplateColumns:cols, gap:6, padding:"8px 12px", background:T.bg2, fontSize:10, fontWeight:600, color:T.textMuted, textTransform:"uppercase", letterSpacing:".04em" }}>
-          <div>Sem.</div><div>Depósito</div><div>Acumulado</div><div style={{ textAlign:"center" }}>Status</div>
-        </div>
-        {rows.map((r, i) => (
-          <div key={r.n} style={{ display:"grid", gridTemplateColumns:cols, gap:6, alignItems:"center", padding:"9px 12px", borderBottom: i < rows.length-1 ? `0.5px solid ${T.border}` : "none", opacity: r.feito ? 0.9 : 1 }}>
-            <div style={{ fontSize:13, fontWeight:600, color:T.textMuted }}>{r.n}</div>
-            <div onClick={()=>openEdit(r)} style={{ fontSize:13, fontWeight:600, color: r.feito ? "#1D9E75" : T.text, cursor:"pointer" }}>
-              {fmt(r.valor)} <span style={{ fontSize:11, color:T.textMuted }}>✏️</span>
-            </div>
-            <div style={{ fontSize:13, color:T.textMuted }}>{fmt(r.acum)}</div>
-            <button onClick={()=>toggleFeito(r)}
-              style={{ padding:"5px 0", borderRadius:14, border:`1.5px solid ${r.feito?"#1D9E75":T.border}`, background:r.feito?"#1D9E75":"transparent", color:r.feito?"#fff":T.textMuted, fontSize:11, fontWeight:600, cursor:"pointer" }}>
-              {r.feito ? "✓ Feito" : "Pendente"}
-            </button>
-          </div>
-        ))}
+      {/* início do desafio */}
+      <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", gap:10, marginBottom:10, fontSize:12, color:T.textMuted }}>
+        <span>Início do desafio (semana 1)</span>
+        <input type="date" value={inicio} style={{ ...iStyle(T), width:150 }}
+          onChange={e=>{ const v=e.target.value; if(!v) return; updateData(d=>{ d.desafio52={...(d.desafio52||{}), inicio:v}; return d; }); }}/>
       </div>
+
+      {/* semanas por mês */}
+      {meses.map(g => {
+        const aberta = aberto(g.mes);
+        const totMes = g.rows.reduce((s,r)=>s+r.valor,0);
+        const feitoMes = g.rows.filter(r=>r.feito).reduce((s,r)=>s+r.valor,0);
+        const qtdMes = g.rows.filter(r=>r.feito).length;
+        return (
+          <div key={g.mes} style={{ background:T.card, borderRadius:12, border:`0.5px solid ${T.border}`, overflow:"hidden", marginBottom:8 }}>
+            <div onClick={()=>setFechados(f=>({ ...f, [g.mes]: aberta }))}
+              style={{ display:"flex", alignItems:"center", justifyContent:"space-between", gap:8, padding:"10px 12px", background:T.bg2, cursor:"pointer" }}>
+              <div>
+                <div style={{ fontSize:13, fontWeight:700, color:T.text }}>{aberta?"▾":"▸"} {monthLabel(g.mes)}</div>
+                <div style={{ fontSize:10, color:T.textMuted, marginTop:2 }}>Sem. {g.rows[0].n}{g.rows.length>1?`–${g.rows[g.rows.length-1].n}`:""} · {qtdMes}/{g.rows.length} feitas</div>
+              </div>
+              <div style={{ textAlign:"right" }}>
+                <div style={{ fontSize:12, fontWeight:700, color:T.text }}>{fmt(totMes)}</div>
+                <div style={{ fontSize:10, color:"#1D9E75" }}>guardado {fmt(feitoMes)}</div>
+              </div>
+            </div>
+            {aberta && (<>
+              <div style={{ display:"grid", gridTemplateColumns:cols, gap:6, padding:"6px 12px", fontSize:10, fontWeight:600, color:T.textMuted, textTransform:"uppercase", letterSpacing:".04em" }}>
+                <div>Sem.</div><div>Depósito</div><div>Acumulado</div><div style={{ textAlign:"center" }}>Status</div>
+              </div>
+              {g.rows.map((r, i) => (
+                <div key={r.n} style={{ display:"grid", gridTemplateColumns:cols, gap:6, alignItems:"center", padding:"9px 12px", borderTop:`0.5px solid ${T.border}`, opacity: r.feito ? 0.9 : 1 }}>
+                  <div style={{ fontSize:13, fontWeight:600, color:T.textMuted }}>{r.n}<div style={{ fontSize:9, fontWeight:400 }}>{r.data}</div></div>
+                  <div onClick={()=>openEdit(r)} style={{ fontSize:13, fontWeight:600, color: r.feito ? "#1D9E75" : T.text, cursor:"pointer" }}>
+                    {fmt(r.valor)} <span style={{ fontSize:11, color:T.textMuted }}>✏️</span>
+                  </div>
+                  <div style={{ fontSize:13, color:T.textMuted }}>{fmt(r.acum)}</div>
+                  <button onClick={()=>toggleFeito(r)}
+                    style={{ padding:"5px 0", borderRadius:14, border:`1.5px solid ${r.feito?"#1D9E75":T.border}`, background:r.feito?"#1D9E75":"transparent", color:r.feito?"#fff":T.textMuted, fontSize:11, fontWeight:600, cursor:"pointer" }}>
+                    {r.feito ? "✓ Feito" : "Pendente"}
+                  </button>
+                </div>
+              ))}
+            </>)}
+          </div>
+        );
+      })}
 
       {/* modal editar depósito */}
       {editN !== null && (
@@ -1948,7 +2075,7 @@ function parseCsvFincheck(text) {
   return out;
 }
 
-function Settings({ data, updateData, T }) {
+function Settings({ data, updateData, T, usuario, setUsuario }) {
   const [limitVal,setLimitVal]=useState(data.limit||"");
   const [showChangePwd,setShowChangePwd]=useState(false);
   const [oldPwd,setOldPwd]=useState(""),[newPwd,setNewPwd]=useState(""),[confirmPwd,setConfirmPwd]=useState(""),[pwdMsg,setPwdMsg]=useState("");
@@ -2019,6 +2146,13 @@ function Settings({ data, updateData, T }) {
           <button onClick={handleChangePwd} style={{ width:"100%",padding:9,background:"#1a1a1a",color:"#fff",border:"none",borderRadius:8,fontSize:13,fontWeight:500,cursor:"pointer" }}>Confirmar alteração</button>
         </div>
       )}
+      <div style={row}><div><div style={{ fontSize:13,fontWeight:500,color:T.text }}>👤 Quem usa este aparelho</div><div style={{ fontSize:11,color:T.textMuted,marginTop:2 }}>Os novos lançamentos levam esta letra</div></div>
+        <div style={{ display:"flex",gap:6 }}>
+          {[["L","Leandro"],["D","Débora"]].map(([l,n])=>(
+            <button key={l} onClick={()=>setUsuario(l)} style={{ ...bSm(T),...(usuario===l?{background:"#1a1a1a",color:"#fff",borderColor:"#1a1a1a"}:{}) }}>{l} · {n}</button>
+          ))}
+        </div></div>
+      <div style={row}><div><div style={{ fontSize:13,fontWeight:500,color:T.text }}>💾 Backup completo (CSV)</div><div style={{ fontSize:11,color:T.textMuted,marginTop:2 }}>Todas as abas em um arquivo. Aviso no dia 1 de cada mês.</div></div><button style={bSm(T)} onClick={()=>baixarBackup(data)}>Baixar</button></div>
       <div style={row}><div><div style={{ fontSize:13,fontWeight:500,color:T.text }}>📤 Exportar dados</div><div style={{ fontSize:11,color:T.textMuted,marginTop:2 }}>Copia os dados para migração</div></div><button style={bSm(T)} onClick={()=>setShowExport(!showExport)}>Exportar</button></div>
       {showExport&&(
         <div style={{ background:T.bg2,borderRadius:10,padding:14,marginBottom:8 }}>
@@ -2076,7 +2210,7 @@ function TxItem({ tx, T, onDelete, onEdit }) {
   const isIncome=tx.type==="income";
   return (
     <div style={{ display:"flex",alignItems:"center",gap:10,padding:"10px 14px",background:T.card,border:`0.5px solid ${T.border}`,borderRadius:8,marginBottom:6 }}>
-      <div style={{ width:8,height:8,borderRadius:"50%",flexShrink:0,background:isIncome?"#1D9E75":"#E24B4A" }}/>
+      <div title={tx.autor==="D"?"Débora":tx.autor==="L"?"Leandro":"Autor não registrado"} style={{ width:22,height:22,borderRadius:"50%",flexShrink:0,border:`1px solid ${T.border}`,background:T.metric,color:tx.autor?T.text:T.textMuted,display:"flex",alignItems:"center",justifyContent:"center",fontSize:11,fontWeight:700 }}>{tx.autor||"·"}</div>
       <div style={{ flex:1,minWidth:0 }}><div style={{ fontSize:13,fontWeight:500,color:T.text }}>{tx.category}{tx.recurring?" 🔄":""}</div>{tx.description&&<div style={{ fontSize:11,color:T.textMuted }}>{tx.description}</div>}</div>
       <div style={{ textAlign:"right",flexShrink:0 }}><div style={{ fontSize:14,fontWeight:600,color:isIncome?"#1D9E75":"#E24B4A" }}>{isIncome?"+":" −"} {fmt(tx.value)}</div><div style={{ fontSize:11,color:T.textMuted }}>{tx.date.split("-").reverse().join("/")}</div></div>
       {onEdit&&<button onClick={onEdit} style={{ background:"none",border:"none",color:T.textMuted,cursor:"pointer",fontSize:14,padding:4 }}>✏️</button>}
