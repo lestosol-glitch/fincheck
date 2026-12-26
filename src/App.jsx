@@ -1848,7 +1848,7 @@ function Desafio52({ data, updateData, T }) {
     acum += valor;
     rows.push({ n, valor, feito: !!s.feito, manual: s.valor !== undefined && s.valor !== null, acum });
   }
-  const inicio = (data.desafio52 || {}).inicio || "2026-12-07";
+  const inicio = (data.desafio52 || {}).inicio || "2027-01-04";
   const [iy, im, id0] = inicio.split("-").map(Number);
   rows.forEach(r => {
     const dt = new Date(iy, im - 1, id0 + 7 * (r.n - 1));
