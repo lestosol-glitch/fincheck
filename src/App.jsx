@@ -2079,7 +2079,6 @@ function Settings({ data, updateData, T, usuario, setUsuario }) {
   const [limitVal,setLimitVal]=useState(data.limit||"");
   const [showChangePwd,setShowChangePwd]=useState(false);
   const [oldPwd,setOldPwd]=useState(""),[newPwd,setNewPwd]=useState(""),[confirmPwd,setConfirmPwd]=useState(""),[pwdMsg,setPwdMsg]=useState("");
-  const [showExport,setShowExport]=useState(false);
   const fileRef = useRef(null);
   const [imp,setImp]=useState(null);       // { rows, novas } aguardando confirmação
   const [impMsg,setImpMsg]=useState("");
@@ -2120,7 +2119,6 @@ function Settings({ data, updateData, T, usuario, setUsuario }) {
   }
 
   function saveLimit(){const val=parseFloat(limitVal);if(!val||val<=0){alert("Digite um valor válido.");return;}updateData(d=>{d.limit=val;return d;});alert("Limite salvo: "+fmt(val));}
-  function clearAll(){if(!window.confirm("Tem certeza? Todos os dados serão apagados."))return;updateData(()=>defaultData());setLimitVal("");}
   function handleChangePwd(){
     const auth=loadAuth();
     if(hashPin(oldPwd)!==auth.hash){setPwdMsg("PIN atual incorreto.");return;}
@@ -2131,12 +2129,13 @@ function Settings({ data, updateData, T, usuario, setUsuario }) {
     setTimeout(()=>{setPwdMsg("");setShowChangePwd(false);},2000);
   }
 
-  const row={ display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,padding:"12px 0",borderBottom:`0.5px solid ${T.border}` };
+  const row={ display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,padding:"14px 0",borderBottom:`0.5px solid ${T.border}`,textAlign:"left" };
+  const tt={ fontSize:15,fontWeight:700,color:T.text,textAlign:"left" };
   return (
     <Card T={T}><ST T={T}>Configurações</ST>
-      <div style={row}><div><div style={{ fontSize:13,fontWeight:500,color:T.text }}>Limite de gastos mensais</div><div style={{ fontSize:11,color:T.textMuted,marginTop:2 }}>Alerta quando saídas ultrapassarem</div></div><input style={{ ...iStyle(T),width:130 }} type="number" inputMode="decimal" placeholder="Ex: 2000" min="0" value={limitVal} onChange={e=>setLimitVal(e.target.value)}/></div>
-      <div style={row}><div><div style={{ fontSize:13,fontWeight:500,color:T.text }}>Limite atual</div><div style={{ fontSize:11,color:T.textMuted,marginTop:2 }}>{data.limit?`Definido em ${fmt(data.limit)}/mês`:"Nenhum limite definido"}</div></div><button style={bSm(T)} onClick={saveLimit}>Salvar</button></div>
-      <div style={row}><div><div style={{ fontSize:13,fontWeight:500,color:T.text }}>🔒 Alterar PIN</div><div style={{ fontSize:11,color:T.textMuted,marginTop:2 }}>Mudar o PIN de acesso ao app</div></div><button style={bSm(T)} onClick={()=>setShowChangePwd(!showChangePwd)}>Alterar</button></div>
+      <div style={row}><div style={tt}>Limite de gastos mensais</div><input style={{ ...iStyle(T),width:130 }} type="number" inputMode="decimal" placeholder="Ex: 2000" min="0" value={limitVal} onChange={e=>setLimitVal(e.target.value)}/></div>
+      <div style={row}><div style={tt}>Limite atual{data.limit?`: ${fmt(data.limit)}`:""}</div><button style={bSm(T)} onClick={saveLimit}>Salvar</button></div>
+      <div style={row}><div style={tt}>🔒 Alterar PIN</div><button style={bSm(T)} onClick={()=>setShowChangePwd(!showChangePwd)}>Alterar</button></div>
       {showChangePwd&&(
         <div style={{ background:T.bg2,borderRadius:10,padding:14,marginBottom:8 }}>
           <FG label="PIN atual" T={T}><PinInput value={oldPwd} onChange={setOldPwd} T={T}/></FG>
@@ -2146,27 +2145,15 @@ function Settings({ data, updateData, T, usuario, setUsuario }) {
           <button onClick={handleChangePwd} style={{ width:"100%",padding:9,background:"#1a1a1a",color:"#fff",border:"none",borderRadius:8,fontSize:13,fontWeight:500,cursor:"pointer" }}>Confirmar alteração</button>
         </div>
       )}
-      <div style={row}><div><div style={{ fontSize:13,fontWeight:500,color:T.text }}>👤 Quem usa este aparelho</div><div style={{ fontSize:11,color:T.textMuted,marginTop:2 }}>Os novos lançamentos levam esta letra</div></div>
+      <div style={row}><div style={tt}>👤 Quem usa este aparelho</div>
         <div style={{ display:"flex",gap:6 }}>
           {[["L","Leandro"],["D","Débora"]].map(([l,n])=>(
             <button key={l} onClick={()=>setUsuario(l)} style={{ ...bSm(T),...(usuario===l?{background:"#1a1a1a",color:"#fff",borderColor:"#1a1a1a"}:{}) }}>{l} · {n}</button>
           ))}
         </div></div>
-      <div style={row}><div><div style={{ fontSize:13,fontWeight:500,color:T.text }}>💾 Backup completo (CSV)</div><div style={{ fontSize:11,color:T.textMuted,marginTop:2 }}>Todas as abas em um arquivo. Aviso no dia 1 de cada mês.</div></div><button style={bSm(T)} onClick={()=>baixarBackup(data)}>Baixar</button></div>
-      <div style={row}><div><div style={{ fontSize:13,fontWeight:500,color:T.text }}>📤 Exportar dados</div><div style={{ fontSize:11,color:T.textMuted,marginTop:2 }}>Copia os dados para migração</div></div><button style={bSm(T)} onClick={()=>setShowExport(!showExport)}>Exportar</button></div>
-      {showExport&&(
-        <div style={{ background:T.bg2,borderRadius:10,padding:14,marginBottom:8 }}>
-          <div style={{ fontSize:12,color:T.textMuted,marginBottom:8 }}>Seleciona tudo abaixo e copia:</div>
-          <textarea
-            readOnly
-            value={JSON.stringify(data)}
-            style={{ width:"100%",height:120,fontFamily:"monospace",fontSize:10,padding:8,borderRadius:8,border:`0.5px solid ${T.border}`,background:T.input,color:T.inputText,resize:"none" }}
-            onFocus={e=>e.target.select()}
-          />
-        </div>
-      )}
+      <div style={row}><div style={tt}>💾 Backup completo (CSV)</div><button style={bSm(T)} onClick={()=>baixarBackup(data)}>Baixar</button></div>
       <div style={row}>
-        <div><div style={{ fontSize:13,fontWeight:500,color:T.text }}>📥 Importar CSV do Histórico</div><div style={{ fontSize:11,color:T.textMuted,marginTop:2 }}>Só acrescenta lançamentos, não apaga nada</div></div>
+        <div style={tt}>📥 Importar CSV do Histórico</div>
         <button style={bSm(T)} onClick={()=>fileRef.current&&fileRef.current.click()}>Importar</button>
         <input ref={fileRef} type="file" accept=".csv,text/csv,text/plain" onChange={onPickCsv} style={{ display:"none" }}/>
       </div>
@@ -2191,7 +2178,6 @@ function Settings({ data, updateData, T, usuario, setUsuario }) {
           </div>
         );
       })()}
-      <div style={{ ...row,borderBottom:"none" }}><div><div style={{ fontSize:13,fontWeight:500,color:T.text }}>Apagar todos os dados</div><div style={{ fontSize:11,color:T.textMuted,marginTop:2 }}>Remove tudo (não pode ser desfeito)</div></div><button style={{ ...bSm(T),color:"#E24B4A",borderColor:"#E24B4A" }} onClick={clearAll}>Apagar</button></div>
     </Card>
   );
 }
