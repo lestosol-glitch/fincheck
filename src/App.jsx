@@ -21,6 +21,8 @@ const DATA_DOC = doc(db, "fincheck", "shared");
 // UTILITÁRIOS
 // ============================================================
 const AUTH_KEY = "fincheck_auth";
+const COR_D = "#D6249F"; // fúcsia — Débora
+const COR_L = "#111111"; // preto — Leandro
 const COLORS = ["#1D9E75","#E24B4A","#185FA5","#BA7517","#534AB7","#D85A30","#D4537E","#639922","#888780","#0F6E56","#993C1D","#3C3489"];
 
 function defaultData() {
@@ -486,6 +488,7 @@ function Dashboard({ data, T, updateData }) {
   const saldoGeral    = totalInGeral - totalOutGeral;
   const saldoDe = (u) => data.transactions.filter(t => t.autor === u).reduce((s,t) => s + (t.type==="income" ? t.value : -t.value), 0);
   const saldoL = saldoDe("L"), saldoD = saldoDe("D");
+  const semLetra = Math.round((saldoGeral - saldoL - saldoD)*100)/100;
 
   // Compromissos + Planejados do mês — para o card Pendentes
   const compromissos  = data.compromissos || [];
@@ -595,12 +598,16 @@ function Dashboard({ data, T, updateData }) {
         </div>
         <div style={{ background:T.metric, borderRadius:10, padding:"10px 8px", textAlign:"center", minWidth:0, border:`0.5px solid ${T.border}` }}>
           <div style={{ fontSize:10, color:T.textMuted, marginBottom:4 }}>Saldo acumulado</div>
-          {[["L",saldoL],["D",saldoD]].map(([l,v])=>(
+          {[["L",saldoL],["D",saldoD],...(semLetra!==0?[["?",semLetra]]:[])].map(([l,v])=>(
             <div key={l} style={{ display:"flex", justifyContent:"space-between", alignItems:"baseline", gap:6, padding:"0 4px" }}>
-              <span style={{ fontSize:12, fontWeight:700, color:T.textMuted }}>{l}:</span>
-              <span style={{ fontSize:15, fontWeight:700, color: v>=0?"#185FA5":"#E24B4A" }}>{fmt(v)}</span>
+              <span style={{ width:20, height:20, borderRadius:"50%", flexShrink:0, display:"flex", alignItems:"center", justifyContent:"center", fontSize:11, fontWeight:700, color:"#fff", background:l==="D"?COR_D:l==="L"?COR_L:T.textMuted, border:l==="L"?`1px solid ${T.border}`:"none" }}>{l}</span>
+              <span style={{ fontSize:15, fontWeight:700, color: l==="D"?COR_D:l==="L"?T.text:T.textMuted }}>{fmt(v)}</span>
             </div>
           ))}
+          <div style={{ display:"flex", justifyContent:"space-between", alignItems:"baseline", gap:6, padding:"4px 4px 0", marginTop:4, borderTop:`0.5px solid ${T.border}` }}>
+            <span style={{ fontSize:12, fontWeight:700, color:T.textMuted }}>T:</span>
+            <span style={{ fontSize:15, fontWeight:700, color: saldoGeral>=0?"#185FA5":"#E24B4A" }}>{fmt(saldoGeral)}</span>
+          </div>
         </div>
       </div>
 
@@ -2208,7 +2215,7 @@ function TxItem({ tx, T, onDelete, onEdit }) {
   const isIncome=tx.type==="income";
   return (
     <div style={{ display:"flex",alignItems:"center",gap:10,padding:"10px 14px",background:T.card,border:`0.5px solid ${T.border}`,borderRadius:8,marginBottom:6 }}>
-      <div title={tx.autor==="D"?"Débora":tx.autor==="L"?"Leandro":"Autor não registrado"} style={{ width:22,height:22,borderRadius:"50%",flexShrink:0,border:`1px solid ${T.border}`,background:T.metric,color:tx.autor?T.text:T.textMuted,display:"flex",alignItems:"center",justifyContent:"center",fontSize:11,fontWeight:700 }}>{tx.autor||"·"}</div>
+      <div title={tx.autor==="D"?"Débora":tx.autor==="L"?"Leandro":"Autor não registrado"} style={{ width:22,height:22,borderRadius:"50%",flexShrink:0,border:tx.autor?"none":`1px solid ${T.border}`,background:tx.autor==="D"?COR_D:tx.autor==="L"?COR_L:T.metric,color:tx.autor?"#fff":T.textMuted,display:"flex",alignItems:"center",justifyContent:"center",fontSize:11,fontWeight:700 }}>{tx.autor||"·"}</div>
       <div style={{ flex:1,minWidth:0 }}><div style={{ fontSize:13,fontWeight:500,color:T.text }}>{tx.category}{tx.recurring?" 🔄":""}</div>{tx.description&&<div style={{ fontSize:11,color:T.textMuted }}>{tx.description}</div>}</div>
       <div style={{ textAlign:"right",flexShrink:0 }}><div style={{ fontSize:14,fontWeight:600,color:isIncome?"#1D9E75":"#E24B4A" }}>{isIncome?"+":" −"} {fmt(tx.value)}</div><div style={{ fontSize:11,color:T.textMuted }}>{tx.date.split("-").reverse().join("/")}</div></div>
       {onEdit&&<button onClick={onEdit} style={{ background:"none",border:"none",color:T.textMuted,cursor:"pointer",fontSize:14,padding:4 }}>✏️</button>}
