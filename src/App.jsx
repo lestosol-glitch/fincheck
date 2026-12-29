@@ -484,6 +484,8 @@ function Dashboard({ data, T, updateData }) {
   const totalInGeral  = data.transactions.filter(t => t.type === "income").reduce((s,t) => s + t.value, 0);
   const totalOutGeral = data.transactions.filter(t => t.type === "expense").reduce((s,t) => s + t.value, 0);
   const saldoGeral    = totalInGeral - totalOutGeral;
+  const saldoDe = (u) => data.transactions.filter(t => t.autor === u).reduce((s,t) => s + (t.type==="income" ? t.value : -t.value), 0);
+  const saldoL = saldoDe("L"), saldoD = saldoDe("D");
 
   // Compromissos + Planejados do mês — para o card Pendentes
   const compromissos  = data.compromissos || [];
@@ -578,25 +580,27 @@ function Dashboard({ data, T, updateData }) {
 
       {/* TOTAIS — mês atual + pendentes clicável + saldo geral */}
       <ST T={T}>Movimentações — {monthLabel(mk)}</ST>
-      <div style={g3}>
-        <MC label="Total entradas" value={fmt(totalInMes)} color="#1D9E75" T={T}/>
+      <div style={{ ...g3, gridTemplateColumns:"repeat(2,minmax(0,1fr))" }}>
         <div onClick={()=>totalItens>0&&setShowPendentes(true)}
           style={{ background:T.metric, borderRadius:10, padding:"10px 8px", textAlign:"center", minWidth:0,
             cursor:totalItens>0?"pointer":"default",
             border:totalItens>0?`1.5px solid #F59E0B`:`0.5px solid ${T.border}`,
             transition:"opacity .15s" }}>
           <div style={{ fontSize:10, color:T.textMuted, marginBottom:4, whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>
-            Pendentes{totalItens>0?" 👆":""}
+            Pendentes
           </div>
           <div style={{ fontSize:15, fontWeight:700, color: totalPendente>0?"#F59E0B":"#1D9E75", wordBreak:"break-all" }}>
             {fmt(totalPendente)}
           </div>
-          {pendentes.length>0&&<div style={{ fontSize:9,color:"#92400E",marginTop:2 }}>{pendentes.length} item{pendentes.length!==1?"s":""}</div>}
         </div>
         <div style={{ background:T.metric, borderRadius:10, padding:"10px 8px", textAlign:"center", minWidth:0, border:`0.5px solid ${T.border}` }}>
           <div style={{ fontSize:10, color:T.textMuted, marginBottom:4 }}>Saldo acumulado</div>
-          <div style={{ fontSize:15, fontWeight:700, color: saldoGeral>=0?"#185FA5":"#E24B4A", wordBreak:"break-all" }}>{fmt(saldoGeral)}</div>
-          <div style={{ fontSize:9, color:T.textMuted, marginTop:2 }}>todos os períodos</div>
+          {[["L",saldoL],["D",saldoD]].map(([l,v])=>(
+            <div key={l} style={{ display:"flex", justifyContent:"space-between", alignItems:"baseline", gap:6, padding:"0 4px" }}>
+              <span style={{ fontSize:12, fontWeight:700, color:T.textMuted }}>{l}:</span>
+              <span style={{ fontSize:15, fontWeight:700, color: v>=0?"#185FA5":"#E24B4A" }}>{fmt(v)}</span>
+            </div>
+          ))}
         </div>
       </div>
 
@@ -2151,6 +2155,14 @@ function Settings({ data, updateData, T, usuario, setUsuario }) {
             <button key={l} onClick={()=>setUsuario(l)} style={{ ...bSm(T),...(usuario===l?{background:"#1a1a1a",color:"#fff",borderColor:"#1a1a1a"}:{}) }}>{l} · {n}</button>
           ))}
         </div></div>
+      {(data.transactions||[]).some(t=>!t.autor) && (
+        <div style={row}><div style={tt}>🏷 Lançamentos antigos sem letra ({(data.transactions||[]).filter(t=>!t.autor).length})</div>
+          <div style={{ display:"flex",gap:6 }}>
+            {["L","D"].map(l=>(
+              <button key={l} style={bSm(T)} onClick={()=>{ if(window.confirm("Marcar todos os lançamentos antigos como "+l+"?")) updateData(d=>{ d.transactions=d.transactions.map(t=>t.autor?t:{...t,autor:l}); return d; }); }}>Tudo {l}</button>
+            ))}
+          </div></div>
+      )}
       <div style={row}><div style={tt}>💾 Backup completo (CSV)</div><button style={bSm(T)} onClick={()=>baixarBackup(data)}>Baixar</button></div>
       <div style={row}>
         <div style={tt}>📥 Importar CSV do Histórico</div>
