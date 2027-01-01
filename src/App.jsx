@@ -1604,12 +1604,6 @@ function Compromissos({ data, updateData, T }) {
             + Novo Lançamento
           </button>
         )}
-        <Card T={T}>
-          <ST T={T}>Gastos planejados</ST>
-          <div style={{ fontSize:12, color:T.textMuted, marginBottom:8 }}>
-            Reserve valores para meses futuros. Ao marcar como feito, o gasto entra no Histórico e abate do saldo. Se não der, use → para jogar para o próximo mês.
-          </div>
-        </Card>
 
         {Object.keys(planesByMes).length === 0 ? (
           <Emp T={T}>Nenhum gasto planejado ainda.</Emp>
@@ -1628,7 +1622,7 @@ function Compromissos({ data, updateData, T }) {
                   <div onClick={()=>togglePlanPago(p)} style={{ width:22, height:22, borderRadius:6, border:`1.5px solid ${p.pago?"#1D9E75":"#BA7517"}`, background:p.pago?"#1D9E75":"transparent", display:"flex", alignItems:"center", justifyContent:"center", cursor:"pointer", flexShrink:0 }}>
                     {p.pago && <span style={{ color:"#fff", fontSize:13, lineHeight:1 }}>✓</span>}
                   </div>
-                  <div style={{ flex:1 }}>
+                  <div style={{ flex:1, textAlign:"left" }}>
                     <div style={{ fontSize:13, fontWeight:500, color:p.pago?T.textMuted:T.text, textDecoration:p.pago?"line-through":"none" }}>{p.nome}</div>
                   </div>
                   <div style={{ fontSize:13, fontWeight:600, color:p.pago?"#1D9E75":"#BA7517" }}>{fmt(p.valor)}</div>
